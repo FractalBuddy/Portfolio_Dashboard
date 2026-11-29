@@ -22,7 +22,8 @@ def test_las_filas_f5_estan_en_dormant_con_divisa_y_unidad_del_sufijo():
     by = {r["symbol"]: r for r in _rows()}
     for sym, (cur, unit) in NUEVAS_F5.items():
         r = by[sym]
-        assert (r["kind"], r["currency"], r["unit"], r["tier"], r["status"], r["fail_streak"]) == ("yahoo", cur, unit, "warm", "dormant", 0), sym
+        # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): OK en la sonda del 29-11, pasan a `active`. Antes: "dormant".
+        assert (r["kind"], r["currency"], r["unit"], r["tier"], r["status"], r["fail_streak"]) == ("yahoo", cur, unit, "warm", "active", 0), sym
         assert "lists" not in r and "country" not in r, sym
         assert 1 <= len(r["name"]) <= c.MAX_NAME_LEN and r["name"].isascii(), sym
 
@@ -33,14 +34,20 @@ def test_tamano_del_registro_y_solo_estas_filas_estan_en_dormant():
     # los fija tests/test_top50_F6.py::test_tamano_del_registro_y_filas_dormant.
     rows = _rows()
     assert len(rows) >= FILAS_ANTES + len(NUEVAS_F5)
-    assert set(NUEVAS_F5) <= {r["symbol"] for r in rows if r["status"] == "dormant"}
+    # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): antes `set(NUEVAS_F5) <= dormant`; ahora las dos están `active`.
+    assert set(NUEVAS_F5) <= {r["symbol"] for r in rows if r["status"] == "active"}
+    assert not set(NUEVAS_F5) & {r["symbol"] for r in rows if r["status"] == "dormant"}
 
 
 def test_la_sonda_por_defecto_prueba_exactamente_las_filas_f5():
     # REQUISITO CAMBIADO (F6): antes `== set(NUEVAS_F5)` (eran las únicas `dormant`). Con las 8 de F6 la sonda por defecto prueba las 10; la igualdad
     # exacta la fija tests/test_top50_F6.py::test_la_sonda_por_defecto_prueba_las_dormant_f5_y_f6.
     import symbol_probe as sp
-    assert set(NUEVAS_F5) <= {e["symbol"] for e in sp.select(_rows())}
+    # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): ya están `active`: la sonda por defecto no las prueba; devueltas a `dormant`, sí.
+    # Antes: `set(NUEVAS_F5) <= select(registro real)`.
+    rows = _rows()
+    assert not set(NUEVAS_F5) & {e["symbol"] for e in sp.select(rows)}
+    assert set(NUEVAS_F5) <= {e["symbol"] for e in sp.select([dict(e, status="dormant") if e["symbol"] in NUEVAS_F5 else e for e in rows])}
 
 
 def test_ninguna_fila_f5_duplica_una_empresa_ya_presente():
@@ -51,7 +58,9 @@ def test_ninguna_fila_f5_duplica_una_empresa_ya_presente():
 
 def test_e2e_las_filas_f5_no_se_piden_a_yahoo_ni_tienen_ficheros(world, tmp_path):
     from v2_world import REG, gen, jl
-    nuevas = [dict(e) for e in _rows() if e["symbol"] in NUEVAS_F5]
+    # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): ya están `active`; el mecanismo `dormant` se comprueba con ellas devueltas a
+    # `dormant` (antes: `dict(e)` tal cual).
+    nuevas = [dict(e, status="dormant") for e in _rows() if e["symbol"] in NUEVAS_F5]
     reg = [dict(e) for e in REG] + nuevas
     world.decl = {e["symbol"]: e for e in reg}
     out, _ = gen(tmp_path, "s1", registry=reg)

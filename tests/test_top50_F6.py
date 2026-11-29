@@ -59,7 +59,8 @@ def test_las_filas_nuevas_estan_en_dormant_warm_con_divisa_y_unidad_del_sufijo()
     by = {r["symbol"]: r for r in _rows()}
     for sym, (cur, unit) in NUEVAS_F6.items():
         r = by[sym]
-        assert (r["kind"], r["currency"], r["unit"], r["tier"], r["status"], r["fail_streak"]) == ("yahoo", cur, unit, "warm", "dormant", 0), sym
+        # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): las 8 dieron OK en la sonda del 29-11 y pasan a `active`. Antes: "dormant".
+        assert (r["kind"], r["currency"], r["unit"], r["tier"], r["status"], r["fail_streak"]) == ("yahoo", cur, unit, "warm", "active", 0), sym
         assert 1 <= len(r["name"]) <= c.MAX_NAME_LEN and r["name"].isascii(), sym
 
 
@@ -71,7 +72,9 @@ def test_los_50_estan_en_el_registro_con_la_misma_grafia():
 def test_tamano_del_registro_y_filas_dormant():
     rows = _rows()
     assert len(rows) == FILAS_ANTES + len(NUEVAS_F6)
-    assert {r["symbol"] for r in rows if r["status"] == "dormant"} == F5_DORMANT | set(NUEVAS_F6)
+    # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): antes `== F5_DORMANT | set(NUEVAS_F6)` (las 10 pendientes de sonda).
+    # Las 10 pasan a `active` y la única `dormant` es ROG.SW (retirada: 404 en Yahoo; Roche se queda con RO.SW).
+    assert {r["symbol"] for r in rows if r["status"] == "dormant"} == {"ROG.SW"}
 
 
 def test_las_variantes_existentes_siguen_tal_cual_y_activas():
@@ -79,17 +82,27 @@ def test_las_variantes_existentes_siguen_tal_cual_y_activas():
     by = {r["symbol"]: r for r in _rows()}
     for nueva, vieja in VARIANTES.items():
         assert nueva in by and vieja in by and nueva.upper() != vieja.upper(), nueva
-        assert by[vieja]["status"] == "active" and "lists" not in by[vieja], vieja
+        # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): ROG.SW pasa a `dormant` (decisión del dueño, 29-11: Roche se queda con RO.SW);
+        # las otras 5 variantes siguen `active` (decisión A: las dos líneas activas). Antes: todas == "active".
+        assert by[vieja]["status"] == ("dormant" if vieja == "ROG.SW" else "active") and "lists" not in by[vieja], vieja
 
 
 def test_la_sonda_por_defecto_prueba_las_dormant_f5_y_f6():
     import symbol_probe as sp
-    assert {e["symbol"] for e in sp.select(_rows())} == F5_DORMANT | set(NUEVAS_F6)
+    # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): antes se comprobaba sobre el registro real tal cual. Ahora, con las 10 devueltas a `dormant` (el
+    # estado en que se sondearon) y ROG.SW a `active` (como estaba), la selección sigue siendo exactamente esas 10; con el real tal cual, solo ROG.SW.
+    rows = _rows()
+    assert [e["symbol"] for e in sp.select(rows)] == ["ROG.SW"]
+    sondeado = [dict(e, status="dormant") if e["symbol"] in F5_DORMANT | set(NUEVAS_F6) else dict(e, status="active") if e["symbol"] == "ROG.SW" else e
+                for e in rows]
+    assert {e["symbol"] for e in sp.select(sondeado)} == F5_DORMANT | set(NUEVAS_F6)
 
 
 def test_e2e_las_filas_nuevas_no_se_piden_a_yahoo_ni_tienen_ficheros(world, tmp_path):
     from v2_world import REG, gen, jl
-    nuevas = [dict(e) for e in _rows() if e["symbol"] in NUEVAS_F6]
+    # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): las 8 ya están `active` en el registro real; el mecanismo `dormant` se sigue
+    # comprobando con ellas devueltas a `dormant` (antes: `dict(e)` tal cual).
+    nuevas = [dict(e, status="dormant") for e in _rows() if e["symbol"] in NUEVAS_F6]
     reg = [dict(e) for e in REG] + nuevas
     world.decl = {e["symbol"]: e for e in reg}
     out, _ = gen(tmp_path, "s1", registry=reg)
@@ -168,8 +181,11 @@ def test_e2e_el_indice_generado_con_el_registro_real_lleva_la_lista_con_los_50_e
     assert list(idx["lists"][LID]["symbols"]) == TOP50
     by = {r["s"]: r for r in idx["symbols"]}
     assert set(TOP50) <= set(by)
+    # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): antes `status == "dormant" and as_of is None`. Ahora `active` (en este primer run desde cero
+    # pueden quedar aplazadas por el cupo de 80 descargas largas, así que `as_of` no se exige aquí; lo comprueba tests/test_activar_F6.py con sitio previo).
     for sym in NUEVAS_F6:
-        assert by[sym]["status"] == "dormant" and by[sym]["as_of"] is None, sym
+        assert by[sym]["status"] == "active", sym
+    assert by["ROG.SW"]["status"] == "dormant" and by["ROG.SW"]["as_of"] is None
     assert all("lists" not in r for r in idx["symbols"])                                  # la anotación por fila no se publica
     errs, _w = sc.check_site(os.path.join(out, "v2"), rows, None, today=NOW_F6.date(), lists=lists)
     assert errs == []

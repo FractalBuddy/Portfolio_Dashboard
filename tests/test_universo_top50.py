@@ -147,12 +147,15 @@ def test_solo_las_filas_nuevas_llevan_metadatos_y_estan_en_dormant(raw):
         # REQUISITO CAMBIADO (F6, auditorias/FIXES_F6_TOP50.md): las 8 filas nuevas del top 50 del 27-11 entran `dormant` (con `country`). Antes: solo ENPH y
         # ORSTED.CO `dormant` y ninguna otra fila con metadatos.
         if r["symbol"] in F6_DORMANT:
-            assert r["status"] == "dormant", r["symbol"]
+            # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): OK en la sonda del 29-11: `active`. Antes: "dormant".
+            assert r["status"] == "active", r["symbol"]
             continue
         # REQUISITO CAMBIADO (F6): las 50 filas del top 50 del 27-11 llevan su anotación `lists` (y solo esa). Antes: ninguna fila fuera de NUEVAS con `lists`.
         assert "country" not in r, r["symbol"]
         assert set(r.get("lists", {})) <= {REAL_LIST_ID}, r["symbol"]
-        assert r["status"] == ("dormant" if r["symbol"] in {"ENPH", "ORSTED.CO"} else "active"), r["symbol"]
+        # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): ENPH y ORSTED.CO pasan a `active`; ROG.SW (404 en Yahoo) a `dormant`.
+        # Antes: `"dormant" if symbol in {"ENPH", "ORSTED.CO"} else "active"`.
+        assert r["status"] == ("dormant" if r["symbol"] == "ROG.SW" else "active"), r["symbol"]
 
 
 def test_ningun_simbolo_nuevo_choca_con_uno_existente_ni_es_otra_linea_de_una_empresa_ya_presente(raw):

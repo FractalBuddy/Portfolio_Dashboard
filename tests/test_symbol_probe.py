@@ -130,9 +130,14 @@ def test_seleccion_por_defecto_son_las_dormant_y_symbols_debe_estar_en_el_regist
     # devueltas a `dormant` (el estado que tenían cuando se sondearon), y además: con el registro real tal cual no queda nada que probar.
     # REQUISITO CAMBIADO otra vez (F5, auditorias/FIXES_F5_LISTAS_Y_SIMBOLOS.md): el registro real vuelve a tener filas `dormant` (ENPH, ORSTED.CO, pendientes de
     # sonda). Antes: `sp.select(real) == []`. «Nada que probar» se comprueba ahora con esas filas activadas en un registro temporal.
+    # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): las 10 de F5/F6 dieron OK el 29-11 y están `active`; ROG.SW pasa
+    # a `dormant` (retirada). Antes: `select(real) == F5_DORMANT`. Ahora: con el real tal cual, solo ROG.SW; con el estado en que se sondearon (las 10
+    # `dormant`, ROG.SW `active`), exactamente F5_DORMANT, igual de estricto. «Nada que probar» sigue con todo activado.
     real = c.load_registry(ROOT / "registry.json")
-    assert {e["symbol"] for e in sp.select(real)} == F5_DORMANT
-    real = [dict(e, status="active") if e["symbol"] in F5_DORMANT else e for e in real]
+    assert [e["symbol"] for e in sp.select(real)] == ["ROG.SW"]
+    sondeado = [dict(e, status="dormant") if e["symbol"] in F5_DORMANT else dict(e, status="active") if e["symbol"] == "ROG.SW" else e for e in real]
+    assert {e["symbol"] for e in sp.select(sondeado)} == F5_DORMANT
+    real = [dict(e, status="active") if e["symbol"] in F5_DORMANT | {"ROG.SW"} else e for e in real]
     tmp = tmp_path / "r.json"
     tmp.write_text(json.dumps({"schema": 1, "symbols": real}), encoding="utf-8")
     assert sp.select(real) == []
