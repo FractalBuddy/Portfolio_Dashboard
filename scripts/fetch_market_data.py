@@ -845,6 +845,18 @@ def _valuation_http_diag(t, symbol, exc=None):
         print(f"{head} no disponible ({type(e).__name__})", file=sys.stderr)
 
 
+def _yf_clear_request_cache():
+    """Vacía la caché lru de peticiones de yfinance (`YfData.cache_get`, compartida por todos los Ticker: YfData es un singleton).
+    Sin esto, el reintento de la tabla NO pide nada (D-01b): un `Ticker` nuevo tiene su `Quote` vacío, pero la URL y los parámetros son
+    idénticos y la lru devuelve la misma respuesta. True si se pudo vaciar; nunca lanza."""
+    try:
+        from yfinance.data import YfData
+        YfData.cache_get.cache_clear()
+        return True
+    except Exception:  # noqa: BLE001 - otra versión de yfinance: el reintento será como antes, pero el run sigue
+        return False
+
+
 def fetch_stock_profile(symbol):
     """Yahoo: Ticker.info (profile, margins, balance sheet...) + the Valuation Measures table (market cap, EV, P/Es, EV/EBITDA)
     -> parse + merge. {} on total failure (caller falls back to the previous feed). The valuation table failing alone is not
@@ -863,6 +875,10 @@ def fetch_stock_profile(symbol):
                 for j in range(2):   # the table is a separate request: one retry before falling back to `info`
                     df = None
                     try:
+                        if j:
+                            # 2.º intento de verdad (D-01b): Ticker nuevo (Quote sin la tabla guardada) Y caché lru vacía (misma URL).
+                            _yf_clear_request_cache()
+                            t = yf.Ticker(symbol)
                         _yf_pace()
                         with _yf_raise_exceptions():
                             df = t.get_valuation_measures(freq="trailing", periods=0)
@@ -878,9 +894,12 @@ def fetch_stock_profile(symbol):
                     except Exception as e:
                         _valuation_http_diag(t, symbol, e)
                         reasons.append(f"excepción:{type(e).__name__}")
-                        if _is_rate_limit(e):
-                            _yf_rate_limited(symbol, pause=False)    # se cuenta (puede abandonar Yahoo); el reintento ya espera abajo
                         val = {}
+                        if _is_rate_limit(e):
+                            # Un 429 de la tabla cuenta para el abandono de Yahoo como cualquier otro. No se reintenta: repetir 1 s después
+                            # de un 429 no sirve (BE-08) y la pausa larga (30-60 s) por una tabla que tiene respaldo (info) no compensa.
+                            _yf_rate_limited(symbol, pause=False)
+                            break
                     if j == 0:
                         time.sleep(random.uniform(0.5, 1.5))
                 if reasons and not _val_usable(val):

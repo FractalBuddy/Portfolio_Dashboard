@@ -146,3 +146,69 @@ def test_P1_resumen_de_run(monkeypatch, capsys):
     out = capsys.readouterr().out
     res = [ln for ln in out.splitlines() if re.search(r"^\s*tabla: \d+/\d+", ln)]
     assert res == ["  tabla: 1/5 (vacías 1, sin cap 1, sin núcleo 1, excepciones 1)"], out
+
+
+# ============================================================ Punto 2: reintento que pide de verdad (D-01b) y 429 contado
+def test_P2_el_reintento_hace_una_peticion_real_y_recupera_la_tabla(monkeypatch, capsys):
+    mundo = F.instalar(monkeypatch, fm, ["vacio_200", "ok_200"], INFO)
+    p = fm.fetch_stock_profile("SYN")
+    assert mundo.peticiones_tabla == 2                               # antes: 1 (la caché del Quote y la lru devolvían la vacía)
+    assert p["_valuation"] is True and p["market_cap"] == 2010000000000
+    assert _lineas_tabla(capsys.readouterr().err) == []              # recuperada: NO se imprime motivo
+
+
+def test_P2_tabla_vacia_persistente_son_exactamente_dos_peticiones(monkeypatch, capsys):
+    mundo = F.instalar(monkeypatch, fm, ["vacio_200"], INFO)
+    p = fm.fetch_stock_profile("SYN")
+    assert mundo.peticiones_tabla == 2 and p["_valuation"] is False
+    assert "vacía / vacía" in _lineas_tabla(capsys.readouterr().err)[0]
+
+
+def test_P2_tabla_buena_no_reintenta(monkeypatch):
+    mundo = F.instalar(monkeypatch, fm, ["ok_200", "vacio_200"], INFO)
+    assert fm.fetch_stock_profile("SYN")["_valuation"] is True and mundo.peticiones_tabla == 1
+
+
+def test_P2_un_429_de_la_tabla_se_cuenta_y_no_se_reintenta_al_segundo(monkeypatch, capsys):
+    mundo = F.instalar(monkeypatch, fm, ["429", "ok_200"], INFO)
+    p = fm.fetch_stock_profile("SYN")
+    assert fm._YF_429_TOTAL == 1 and fm._YF_429_CONSECUTIVE == 1    # la rama except (antes código muerto) se activa y cuenta
+    assert mundo.peticiones_tabla == 1                               # NO: reintentar 1 s después de un 429 no sirve
+    assert p["_valuation"] is False and p["market_cap"] == 2318000000000
+    assert "excepción:YFRateLimitError" in _lineas_tabla(capsys.readouterr().err)[0]
+
+
+def test_P2_otras_excepciones_si_se_reintentan_y_no_cuentan_como_429(monkeypatch):
+    mundo = F.instalar(monkeypatch, fm, ["timeout", "ok_200"], INFO)
+    p = fm.fetch_stock_profile("SYN")
+    assert mundo.peticiones_tabla == 2 and p["_valuation"] is True and fm._YF_429_TOTAL == 0
+    mundo = F.instalar(monkeypatch, fm, ["html_200", "ok_200"], INFO)  # un cuerpo no JSON queda en la lru: hay que vaciarla
+    assert fm.fetch_stock_profile("SYN")["_valuation"] is True and mundo.peticiones_tabla == 2
+
+
+def test_P2_los_429_de_la_tabla_llevan_al_abandono_de_yahoo(monkeypatch, capsys):
+    mundo = F.instalar(monkeypatch, fm, ["429"], INFO)
+    stocks = fm.attach_profiles([{"symbol": "S%02d" % i} for i in range(10)], {})
+    assert fm._YF_ABANDONED is True
+    assert mundo.peticiones_tabla == fm.YF_RATE_LIMIT_MAX_TOTAL     # 6 tablas con 429 y ni una petición más a Yahoo
+    assert sum(1 for s in stocks if "profile_as_of" in s) == fm.YF_RATE_LIMIT_MAX_TOTAL
+    assert "se abandona Yahoo" in capsys.readouterr().err
+    # control: sin 429 (tabla vacía) no se abandona nada
+    monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+    monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+    monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+    F.instalar(monkeypatch, fm, ["vacio_200"], INFO)
+    fm.attach_profiles([{"symbol": "S%02d" % i} for i in range(10)], {})
+    assert fm._YF_ABANDONED is False and fm._YF_429_TOTAL == 0
+
+
+def test_P2_el_reintento_no_deja_hide_exceptions_cambiado_ni_rompe_sin_yfdata(monkeypatch):
+    import yfinance.data as yd
+    F.instalar(monkeypatch, fm, ["vacio_200", "ok_200"], INFO)
+    monkeypatch.setattr(yd.YfData, "cache_get", yd.YfData.cache_get)   # (se restaura al final del test)
+    assert fm._yf_clear_request_cache() is True
+
+    class SinCache:
+        pass
+    monkeypatch.setattr(yd, "YfData", SinCache)
+    assert fm._yf_clear_request_cache() is False                     # otra versión de yfinance: no rompe, solo no limpia

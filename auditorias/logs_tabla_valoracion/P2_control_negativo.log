@@ -1,0 +1,36 @@
+### mutante: solo Ticker nuevo, sin vaciar la caché lru
+FAILED tests/test_tabla_valoracion_D01.py::test_P2_el_reintento_hace_una_peticion_real_y_recupera_la_tabla
+FAILED tests/test_tabla_valoracion_D01.py::test_P2_tabla_vacia_persistente_son_exactamente_dos_peticiones
+FAILED tests/test_tabla_valoracion_D01.py::test_P2_otras_excepciones_si_se_reintentan_y_no_cuentan_como_429
+FAILED tests/test_fetch_market_data.py::test_fetch_stock_profile_si_la_tabla_falla_usa_info
+FAILED tests/test_fetch_market_data.py::test_la_tabla_se_reintenta_una_vez - ...
+5 failed, 115 passed in 4.63s
+### mutante: solo vaciar la caché, mismo Ticker
+FAILED tests/test_tabla_valoracion_D01.py::test_P2_el_reintento_hace_una_peticion_real_y_recupera_la_tabla
+FAILED tests/test_tabla_valoracion_D01.py::test_P2_tabla_vacia_persistente_son_exactamente_dos_peticiones
+FAILED tests/test_fetch_market_data.py::test_fetch_stock_profile_si_la_tabla_falla_usa_info
+FAILED tests/test_fetch_market_data.py::test_la_tabla_se_reintenta_una_vez - ...
+4 failed, 116 passed in 4.43s
+### mutante: 429 de la tabla no se cuenta
+FAILED tests/test_tabla_valoracion_D01.py::test_P2_un_429_de_la_tabla_se_cuenta_y_no_se_reintenta_al_segundo
+FAILED tests/test_tabla_valoracion_D01.py::test_P2_los_429_de_la_tabla_llevan_al_abandono_de_yahoo
+FAILED tests/test_fetch_market_data.py::test_fetch_stock_profile_si_la_tabla_falla_usa_info
+FAILED tests/test_fetch_market_data.py::test_la_tabla_se_reintenta_una_vez - ...
+4 failed, 116 passed in 4.45s
+### mutante: 429 de la tabla se reintenta
+FAILED tests/test_tabla_valoracion_D01.py::test_P2_un_429_de_la_tabla_se_cuenta_y_no_se_reintenta_al_segundo
+FAILED tests/test_tabla_valoracion_D01.py::test_P2_los_429_de_la_tabla_llevan_al_abandono_de_yahoo
+2 failed, 118 passed in 4.48s
+### mutante: hide_exceptions sigue a True (rama except muerta)
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[html_200-excepci\xf3n:JSONDecodeError]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[timeout-excepci\xf3n:TimeoutError]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[429-excepci\xf3n:YFRateLimitError]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_hide_exceptions_se_restaura_aunque_falle
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_si_la_primera_tabla_lanza
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_resumen_de_run - Assertion...
+FAILED tests/test_tabla_valoracion_D01.py::test_P2_un_429_de_la_tabla_se_cuenta_y_no_se_reintenta_al_segundo
+FAILED tests/test_tabla_valoracion_D01.py::test_P2_otras_excepciones_si_se_reintentan_y_no_cuentan_como_429
+FAILED tests/test_tabla_valoracion_D01.py::test_P2_los_429_de_la_tabla_llevan_al_abandono_de_yahoo
+FAILED tests/test_fetch_market_data.py::test_fetch_stock_profile_si_la_tabla_falla_usa_info
+FAILED tests/test_fetch_market_data.py::test_la_tabla_se_reintenta_una_vez - ...
+11 failed, 109 passed in 4.55s

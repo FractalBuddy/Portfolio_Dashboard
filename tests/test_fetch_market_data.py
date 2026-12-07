@@ -832,7 +832,9 @@ def test_fetch_stock_profile_arregla_el_ev_de_un_adr(monkeypatch, capsys):
 
 def test_fetch_stock_profile_si_la_tabla_falla_usa_info(monkeypatch, capsys):
     monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
-    monkeypatch.setattr(fm.yf, "Ticker", lambda s: _FakeTicker(_ADR_INFO, val_exc=RuntimeError("429")))
+    # REQUISITO CAMBIADO (D-01b, punto 2): un 429 de la tabla ya no se reintenta (se cuenta para el abandono de Yahoo; lo prueba
+    # test_tabla_valoracion_D01.py); para seguir probando «falla dos veces -> info» se usa un fallo que no es 429.
+    monkeypatch.setattr(fm.yf, "Ticker", lambda s: _FakeTicker(_ADR_INFO, val_exc=RuntimeError("down")))
     p = fm.fetch_stock_profile("TSM")
     assert p["market_cap"] == 2318000000000 and p["_valuation"] is False and p["pe_forward"] == 20.31   # info como respaldo
     assert "enterprise_value" not in p                                                                      # ...pero su EV inverosímil no se publica
@@ -881,7 +883,7 @@ def test_la_tabla_se_reintenta_una_vez(monkeypatch):
         def get_valuation_measures(self, freq="quarterly", periods=5):
             calls.append(1)
             if len(calls) == 1:
-                raise RuntimeError("429")
+                raise RuntimeError("timeout")     # REQUISITO CAMBIADO (D-01b): antes «429», que ya no se reintenta (ver arriba)
             return _val_df()
     monkeypatch.setattr(fm.yf, "Ticker", lambda s: Flaky(_ADR_INFO))
     p = fm.fetch_stock_profile("TSM")
