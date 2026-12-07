@@ -18,12 +18,19 @@ _SERIES_OK = {"MarketCap": 2.01e12, "EnterpriseValue": 1.93e12, "PeRatio": 33.67
               "PsRatio": 16.81, "PbRatio": 11.6, "EnterprisesValueRevenueRatio": 13.8, "EnterprisesValueEBITDARatio": 18.19}
 
 
-def _cuerpo(series):
+def _cuerpo(series, sin_puntos=()):
+    """`series`: tipo -> valor (un punto). `sin_puntos`: tipos que vienen como elemento de `result` SIN puntos (solo `meta`), que es
+    como Yahoo devuelve una serie pedida que no tiene datos (el log real de AAPL: 9 elementos en `result` y Market Cap sin valor)."""
     result = []
     for k, v in series.items():
         result.append({"meta": {"symbol": ["SYN"], "type": ["trailing" + k]}, "timestamp": [1764892800],
                        "trailing" + k: [{"asOfDate": "2026-12-05", "reportedValue": {"raw": v, "fmt": "x"}}]})
+    for k in sin_puntos:
+        result.append({"meta": {"symbol": ["SYN"], "type": ["trailing" + k]}})
     return json.dumps({"timeseries": {"result": result, "error": None}})
+
+
+_SIN_CAP = {k: v for k, v in _SERIES_OK.items() if k != "MarketCap"}
 
 
 class Resp:
@@ -39,6 +46,19 @@ ESCENARIOS = {
     "vacio_200": ("resp", 200, json.dumps({"timeseries": {"result": [], "error": None}})),
     "sin_marketcap_200": ("resp", 200, _cuerpo({k: v for k, v in _SERIES_OK.items() if k != "MarketCap"})),
     "sin_nucleo_200": ("resp", 200, _cuerpo({"MarketCap": 2.01e12, "PsRatio": 16.81, "PbRatio": 11.6})),
+    # --- sin Market Cap (D-01c). INFO de los tests: marketCap 2.318e12.
+    # Hipótesis del log del 2026-12-07: 9 series en `result`, Market Cap sin puntos, el resto con valor.
+    "sin_cap_9_series_200": ("resp", 200, _cuerpo(_SIN_CAP, sin_puntos=("MarketCap",))),
+    "sin_cap_ev_pe_200": ("resp", 200, _cuerpo({"EnterpriseValue": 1.93e12, "PeRatio": 33.67}, sin_puntos=("MarketCap",))),
+    "sin_cap_ps_pb_200": ("resp", 200, _cuerpo({"PsRatio": 16.81, "PbRatio": 11.6}, sin_puntos=("MarketCap",))),
+    # EV 54.8x la capitalización de info (el caso ASML del log), con P/E y EV/EBITDA/EV/Revenue de la tabla calculados con ese EV.
+    "sin_cap_ev_absurdo_200": ("resp", 200, _cuerpo({"EnterpriseValue": 54.8 * 2.318e12, "PeRatio": 33.67,
+                                                      "EnterprisesValueEBITDARatio": 900.0, "EnterprisesValueRevenueRatio": 700.0},
+                                                     sin_puntos=("MarketCap",))),
+    # Fuera de rango: P/E negativo, Forward P/E 0 y EV/EBITDA >= 10000 se descartan; EV sano y PEG se quedan.
+    "sin_cap_fuera_rango_200": ("resp", 200, _cuerpo({"EnterpriseValue": 1.93e12, "PeRatio": -12.0, "ForwardPeRatio": 0.0,
+                                                       "EnterprisesValueEBITDARatio": 25000.0, "PegRatio": 0.86},
+                                                      sin_puntos=("MarketCap",))),
     "crumb_401_json": ("resp", 401, json.dumps({"finance": {"result": None, "error": {"code": "Unauthorized", "description": "x"}}})),
     "html_200": ("resp", 200, "<html><body>consent</body></html>"),
     "429": ("raise", yf_exceptions.YFRateLimitError),

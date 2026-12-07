@@ -1,0 +1,13 @@
+$ python -m pytest -q -p no:cacheprovider tests/test_tabla_sin_marketcap.py tests/test_tabla_valoracion_D01.py tests/test_tabla_valoracion_D03.py tests/test_fetch_market_data.py
+........................................................................ [ 50%]
+.......................................................................  [100%]
+143 passed in 6.08s
+$ python auditorias/logs_tabla_valoracion/barrido_privacidad.py
+barrido: 37 ficheros revisados, 0 con coincidencias
+exit=0
+14 passed in 0.48s
+All checks passed!
+### repetido con main local = origin/main (6d61e4a); el anterior comparaba con una main local atrasada
+$ python auditorias/logs_tabla_valoracion/barrido_privacidad.py
+barrido: 7 ficheros revisados, 0 con coincidencias
+exit=0

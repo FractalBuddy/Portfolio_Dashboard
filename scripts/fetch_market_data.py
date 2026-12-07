@@ -733,6 +733,46 @@ def parse_valuation_measures(df):
     return out
 
 
+# Nombres cortos del resumen de run por medida (D-01c), en el orden de _VALUATION_LABELS.
+_VALUATION_SHORT = {"market_cap": "Market Cap", "enterprise_value": "EV", "pe_trailing": "P/E", "pe_forward": "Forward P/E",
+                    "ev_ebitda": "EV/EBITDA", "peg": "PEG", "ps": "P/S", "pb": "P/B", "ev_revenue": "EV/Revenue"}
+
+
+def _valuation_present(df):
+    """Claves de _VALUATION_LABELS cuya fila trae un número finito en la columna `Current` (lo que yfinance 1.7.0 deja en NaN es una
+    medida sin dato). Solo presencia: ni valores ni plausibilidad. () ante cualquier cosa rara. Nunca lanza."""
+    try:
+        if df is None or getattr(df, "empty", True) or "Current" not in df.columns:
+            return ()
+        col = df["Current"]
+        out = []
+        for key, label in _VALUATION_LABELS:
+            if label not in df.index:
+                continue
+            try:
+                v = float(col[label])
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(v):
+                out.append(key)
+        return tuple(out)
+    except Exception:  # noqa: BLE001
+        return ()
+
+
+def _valuation_measures_diag(df, symbol):
+    """Una línea (la imprime quien imprimió el diagnóstico HTTP, así que sale una vez por run y con el mismo símbolo): qué medidas de la
+    columna `Current` traen valor y cuáles no. Solo nombres, jamás cifras. Sin petición: usa el DataFrame que ya se tiene."""
+    head = f"  tabla de valoración, medidas (1 por run, {symbol}):"
+    if df is None:
+        print(f"{head} sin tabla (la llamada lanzó)", file=sys.stderr)
+        return
+    con = set(_valuation_present(df))
+    yes = [label for key, label in _VALUATION_LABELS if key in con]
+    no = [label for key, label in _VALUATION_LABELS if key not in con]
+    print(f"{head} con valor: {', '.join(yes) or 'ninguna'}; sin valor: {', '.join(no) or 'ninguna'}", file=sys.stderr)
+
+
 def _val_usable(val):
     """A valuation table counts only with a market cap AND at least one of the core measures (EV, P/Es, EV/EBITDA): a reply with just
     the market cap (or only P/S, P/B...) is a partial / throttled answer, and trusting it would erase good P/E / EV figures."""
@@ -809,15 +849,15 @@ def _valuation_request(t):
 def _valuation_http_diag(t, symbol, exc=None):
     """Una línea por run: código HTTP y claves de primer nivel (y del objeto `timeseries`/`finance`, más el nº de elementos de
     `result`) de la respuesta de la tabla, sin valores. Si la llamada lanzó antes de tener respuesta (429, timeout), lo dice sin leer
-    nada: una excepción no queda en la caché y leerla sería una petición nueva."""
+    nada: una excepción no queda en la caché y leerla sería una petición nueva. True si esta llamada fue la que imprimió (la del run)."""
     global _VAL_DIAG_DONE
     if _VAL_DIAG_DONE:
-        return
+        return False
     _VAL_DIAG_DONE = True
     head = f"  tabla de valoración (diagnóstico, 1 por run, {symbol}):"
     if exc is not None and not isinstance(exc, ValueError):      # ValueError/JSONDecodeError = hubo respuesta (quedó en caché)
         print(f"{head} sin respuesta (excepción:{type(exc).__name__})", file=sys.stderr)
-        return
+        return True
     try:
         from yfinance.data import YfData
         url, params = _valuation_request(t)
@@ -843,6 +883,7 @@ def _valuation_http_diag(t, symbol, exc=None):
         print(f"{head} " + "; ".join(parts), file=sys.stderr)
     except Exception as e:  # noqa: BLE001 - el diagnóstico nunca rompe el run
         print(f"{head} no disponible ({type(e).__name__})", file=sys.stderr)
+    return True
 
 
 def _yf_clear_request_cache():
@@ -871,7 +912,7 @@ def fetch_stock_profile(symbol):
             prof = parse_stock_profile(t.info)
             _yf_ok()
             if prof:
-                val, reasons = {}, []
+                val, reasons, present = {}, [], ()
                 for j in range(2):   # the table is a separate request: one retry before falling back to `info`
                     df = None
                     try:
@@ -882,7 +923,9 @@ def fetch_stock_profile(symbol):
                         _yf_pace()
                         with _yf_raise_exceptions():
                             df = t.get_valuation_measures(freq="trailing", periods=0)
-                        _valuation_http_diag(t, symbol)
+                        if _valuation_http_diag(t, symbol):
+                            _valuation_measures_diag(df, symbol)
+                        present = _valuation_present(df)
                         val = parse_valuation_measures(df)
                         why = _valuation_reason(df, val)
                         if why is None:
@@ -892,7 +935,9 @@ def fetch_stock_profile(symbol):
                         val = {}
                         break
                     except Exception as e:
-                        _valuation_http_diag(t, symbol, e)
+                        if _valuation_http_diag(t, symbol, e):
+                            _valuation_measures_diag(None, symbol)
+                        present = ()
                         reasons.append(f"excepción:{type(e).__name__}")
                         val = {}
                         if _is_rate_limit(e):
@@ -922,6 +967,7 @@ def fetch_stock_profile(symbol):
                 prof = merge_valuation(prof, val)
                 prof["_valuation"] = _val_usable(val)
                 prof["_valuation_reason"] = None if prof["_valuation"] else (reasons[-1] if reasons else None)
+                prof["_valuation_measures"] = present   # medidas con valor en `Current` del último DataFrame (D-01c); nunca se publica
                 return prof
         except YahooStop:
             return {}
@@ -979,6 +1025,7 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
     streak, fresh, kept, val_ok = 0, 0, 0, 0
     why = {r: 0 for r in VALUATION_REASONS}
     why["excepción"] = 0
+    meas = {k: 0 for k, _ in _VALUATION_LABELS}   # D-01c: cuántos perfiles frescos traen cada medida en la tabla
     for s in stocks:
         prof = {}
         old = prev_by_sym.get(s.get("symbol")) or {}
@@ -996,6 +1043,9 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
         if prof:
             if prof.pop("_valuation", None):
                 val_ok += 1
+            for k in prof.pop("_valuation_measures", None) or ():
+                if k in meas:
+                    meas[k] += 1
             reason = prof.pop("_valuation_reason", None)
             if reason:
                 why["excepción" if reason.startswith("excepción:") else reason] += 1
@@ -1024,6 +1074,7 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
     _LAST_VALUATION = {"table": val_ok, "fresh": fresh, "reused": kept}
     print(f"  tabla: {val_ok}/{len(stocks)} (vacías {why['vacía']}, sin cap {why['sin Market Cap']}, sin núcleo {why['sin medida núcleo']}, "
           f"excepciones {why['excepción']})")
+    print("  tabla, medidas con valor: " + ", ".join(f"{_VALUATION_SHORT[k]} {n}/{len(stocks)}" for k, n in meas.items()))
     cov = ", ".join(f"{k} {sum(1 for s in stocks if k in s)}" for k in PROFILE_FIELDS if k not in ("cap_currency", "financial_currency"))
     print(f"  profile coverage (of {len(stocks)} stocks): {cov}")
     return stocks
