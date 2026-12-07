@@ -965,7 +965,7 @@ def _profile_warnings(symbol, new, old):
     return msgs
 
 
-_LAST_VALUATION = {"table": 0, "fresh": 0}   # filled by attach_profiles: how many fresh profiles got Yahoo's valuation table
+_LAST_VALUATION = {"table": 0, "fresh": 0, "reused": 0}   # filled by attach_profiles: fresh / reused profiles and how many fresh got the table
 
 
 def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_streak=5):
@@ -1021,7 +1021,7 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
     print(f"  valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): {val_ok} of {fresh} fresh profiles" + ("" if val_ok == fresh else "  <-- the rest use Ticker.info figures, which can be wrong for ADRs"))
     # Per-field coverage, so the log shows at a glance whether Yahoo is returning each metric (a field that drops to 0
     # across the board means Yahoo renamed it). Missing values are normal for banks / loss-makers / foreign listings.
-    _LAST_VALUATION = {"table": val_ok, "fresh": fresh}
+    _LAST_VALUATION = {"table": val_ok, "fresh": fresh, "reused": kept}
     print(f"  tabla: {val_ok}/{len(stocks)} (vacías {why['vacía']}, sin cap {why['sin Market Cap']}, sin núcleo {why['sin medida núcleo']}, "
           f"excepciones {why['excepción']})")
     cov = ", ".join(f"{k} {sum(1 for s in stocks if k in s)}" for k in PROFILE_FIELDS if k not in ("cap_currency", "financial_currency"))
@@ -2358,7 +2358,9 @@ def compute_health(data, today=None):
     return {
         "stale_symbols": sorted(set(stale))[:40],
         "history_reused": sorted(set(hist_reused))[:40],
+        # fresh/reused (D-03): el sanity-check compara la tabla con los perfiles FRESCOS (los reutilizados no la piden).
         "profiles": {"stocks": len(stocks), "with_data": with_profile,
+                     "fresh": int(_LAST_VALUATION.get("fresh", 0)), "reused": int(_LAST_VALUATION.get("reused", 0)),
                      "valuation_table": int(_LAST_VALUATION.get("table", 0)),
                      "oldest_days": max(ages) if ages else None,
                      "older_than_7d": sum(1 for a in ages if a > 7)},

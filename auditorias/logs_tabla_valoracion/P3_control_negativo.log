@@ -1,0 +1,34 @@
+### mutante: comparar con with_data (incluye reutilizados), como antes
+FAILED tests/test_tabla_valoracion_D03.py::test_umbral_del_60_por_ciento_sobre_frescos
+1 failed, 463 passed in 41.84s
+### mutante: 1.er run con tabla baja ya es Alert (correo)
+FAILED tests/test_tabla_valoracion_D03.py::test_caso_fresco_con_tabla_vacia_un_run_es_solo_informativo
+FAILED tests/test_tabla_valoracion_D03.py::test_caso_dos_runs_seguidos_con_tabla_baja_avisa_por_correo
+FAILED tests/test_tabla_valoracion_D03.py::test_umbral_del_60_por_ciento_sobre_frescos
+FAILED tests/test_tabla_valoracion_D03.py::test_main_info_va_a_info_out_y_no_a_alerts_out
+FAILED tests/test_sanity_check.py::test_aviso_si_la_tabla_de_valoracion_cubre_pocas_acciones
+FAILED tests/test_sanity_check.py::test_main_escribe_alerts_out_en_una_linea
+6 failed, 458 passed in 42.45s
+### mutante: no mirar el run anterior (nunca 2 seguidos)
+FAILED tests/test_tabla_valoracion_D03.py::test_caso_dos_runs_seguidos_con_tabla_baja_avisa_por_correo
+FAILED tests/test_sanity_check.py::test_yahoo_info_y_tabla_degradados_son_alerta
+2 failed, 462 passed in 41.55s
+### mutante: perfiles reutilizados no avisan por correo
+FAILED tests/test_tabla_valoracion_D03.py::test_caso_perfiles_reutilizados_avisa_por_correo_con_lo_medido
+FAILED tests/test_tabla_valoracion_D03.py::test_faltan_perfiles_parcialmente_tambien_es_correo
+2 failed, 462 passed in 42.75s
+### mutante: info-out no se escribe
+FAILED tests/test_tabla_valoracion_D03.py::test_main_info_va_a_info_out_y_no_a_alerts_out
+FAILED tests/test_sanity_check.py::test_main_escribe_alerts_out_en_una_linea
+2 failed, 462 passed in 42.56s
+### mutante: heartbeat manda el info a /fail
+FAILED tests/test_tabla_valoracion_D03.py::test_wf_info_con_run_sano_manda_log_y_luego_ok_sin_fail
+FAILED tests/test_tabla_valoracion_D03.py::test_wf_info_y_alerta_manda_log_y_fail
+FAILED tests/test_tabla_valoracion_D03.py::test_wf_fallo_del_log_no_tumba_el_latido
+3 failed, 461 passed in 40.82s
+### mutante: heartbeat sin || (un fallo de /log tumba el latido)
+FAILED tests/test_tabla_valoracion_D03.py::test_wf_fallo_del_log_no_tumba_el_latido
+1 failed, 463 passed in 41.13s
+### mutante: health sin fresh/reused
+FAILED tests/test_tabla_valoracion_D03.py::test_health_publica_frescos_y_reutilizados
+1 failed, 463 passed in 40.38s

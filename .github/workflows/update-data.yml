@@ -96,6 +96,7 @@ jobs:
     outputs:
       generated_at: ${{ steps.meta.outputs.generated_at }}
       alerts: ${{ steps.alerts.outputs.alerts }}
+      info: ${{ steps.info.outputs.info }}
     steps:
       # Solo scripts/, sin credenciales persistentes en .git/config (el push de más abajo usa el token explícitamente).
       - name: Check out scripts/ only
@@ -131,7 +132,7 @@ jobs:
           FRED_KEY_SET: ${{ secrets.FRED_API_KEY != '' }}
           SANITY_ALLOW_REGRESSION: ${{ inputs.allow_regression }}
           EXPECT_PREV: ${{ env.EXPECT_PREV }}
-        run: python3 scripts/sanity_check.py --data feed/data.json --meta feed/meta.json --prev prev.json --alerts-out "$RUNNER_TEMP/alerts.txt"
+        run: python3 scripts/sanity_check.py --data feed/data.json --meta feed/meta.json --prev prev.json --alerts-out "$RUNNER_TEMP/alerts.txt" --info-out "$RUNNER_TEMP/info.txt"
 
       # Avisos que merecen que el dueño se entere (Yahoo degradado: precios antiguos varios días, fundamentales sin refrescar, tabla de
       # valoración caída, NAV de iShares perdido, FRED atascado...). El feed SÍ se publica (los datos buenos siguen siendo los mejores
@@ -146,6 +147,16 @@ jobs:
             echo "::warning::DATOS DEGRADADOS (se publica igualmente): $a"
             { echo "### ⚠️ Datos degradados"; echo; echo "$a" | sed 's/ | /\n- /g; s/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # Avisos informativos (D-03: p. ej. la tabla de valoración faltó en un run pero se publican las cifras frescas de `info`): no son un
+      # fallo; el heartbeat los manda a Healthchecks como /log (queda constancia, sin cambiar el estado del check ni mandar correo).
+      - name: Collect info
+        id: info
+        run: |
+          i=""
+          if [ -f "$RUNNER_TEMP/info.txt" ]; then i=$(tr -d '\r\n' < "$RUNNER_TEMP/info.txt" | cut -c1-900); fi
+          echo "info=$i" >> "$GITHUB_OUTPUT"
+          if [ -n "$i" ]; then echo "::notice::Informativo (sin correo): $i"; fi
 
       # generated_at (ya validado: coincide en data.json y meta.json) se pasa a verify-cdn como salida del job.
       - name: Read generated_at
@@ -262,6 +273,7 @@ jobs:
           FETCH: ${{ needs.fetch.result }}
           PUBLISH: ${{ needs.publish.result }}
           ALERTS: ${{ needs.publish.outputs.alerts }}
+          INFO: ${{ needs.publish.outputs.info }}
         run: |
           # Secreto de Healthchecks: se limpia (espacios, tabuladores, \r, \n, comillas o acentos graves envolventes: sobras típicas de copiar y pegar) y debe ser una
           # URL https://hc-ping.com/...; si no lo es, aviso SIN el valor y se sigue sin llamar a curl (un secreto raro nunca se pasa a curl).
@@ -283,6 +295,10 @@ jobs:
           fi
           HC="${HC%/}"
           if [ "$FETCH" = "success" ] && [ "$PUBLISH" = "success" ]; then
+            if [ -n "${INFO:-}" ]; then
+              # Informativo (D-03): /log no cambia el estado del check. Si falla, solo se avisa: nunca tumba el latido.
+              curl -fsS -m 10 --retry 3 --retry-all-errors --data-raw "info: ${INFO}" "$HC/log" >/dev/null || echo "::warning::no se pudo enviar el aviso informativo a Healthchecks (/log)"
+            fi
             if [ -n "${ALERTS:-}" ]; then
               # Publicado, pero con datos degradados: Healthchecks lo marca como caído con el motivo (el siguiente run limpio lo recupera).
               curl -fsS -m 10 --retry 5 --retry-all-errors --data-raw "degraded: ${ALERTS}" "$HC/fail" >/dev/null
