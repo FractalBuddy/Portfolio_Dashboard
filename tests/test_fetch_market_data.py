@@ -836,7 +836,9 @@ def test_fetch_stock_profile_si_la_tabla_falla_usa_info(monkeypatch, capsys):
     p = fm.fetch_stock_profile("TSM")
     assert p["market_cap"] == 2318000000000 and p["_valuation"] is False and p["pe_forward"] == 20.31   # info como respaldo
     assert "enterprise_value" not in p                                                                      # ...pero su EV inverosímil no se publica
-    assert "valuation table attempt 2 failed" in capsys.readouterr().err
+    # REQUISITO CAMBIADO (D-01, punto 1): antes una línea «valuation table attempt N failed» por intento; ahora UNA por símbolo con el
+    # motivo de cada intento en clase cerrada. Se sigue exigiendo que se vean los dos intentos.
+    assert "tabla de valoración TSM: excepción:RuntimeError / excepción:RuntimeError" in capsys.readouterr().err
     # tabla vacía = mismo comportamiento
     import pandas as pd
     monkeypatch.setattr(fm.yf, "Ticker", lambda s: _FakeTicker(_ADR_INFO, pd.DataFrame()))

@@ -18,6 +18,7 @@ como lista vacía para no cambiar el esquema que valida sanity_check.py.
 Variable de entorno opcional PREV_FEED_PATH (por defecto `prev.json`): feed publicado anteriormente.
 Si FRED falla, se reutilizan de él los tipos y el IPC marcados como `stale` (ver reuse_previous_fred).
 """
+import contextlib
 import html
 import json
 import math
@@ -753,10 +754,102 @@ def merge_valuation(prof, val):
     return merged
 
 
+# --- Diagnóstico de la tabla (D-01). yfinance 1.7.0 TRAGA las excepciones de la tabla (`YfConfig.debug.hide_exceptions = True` por
+# defecto: escribe «Failed to fetch valuation measures» y devuelve una tabla vacía) y una respuesta 200 sin series útiles sale vacía sin
+# ningún mensaje. Para saber por qué falla sin parchear yfinance:
+# * la llamada a la tabla se hace con `hide_exceptions = False` SOLO durante esa llamada (se restaura en `finally`): un 429, un timeout o
+#   un cuerpo no JSON llegan aquí como excepción y se clasifican;
+# * una vez por run, el código HTTP y las claves de primer nivel de la respuesta del primer símbolo se leen de la MISMA caché lru que usa
+#   yfinance (`YfData.cache_get`, misma URL y parámetros): es un acierto de caché, no una petición nueva (se comprueba con cache_info y,
+#   si no lo fuese, se dice en la línea). No se imprimen valores, cuerpo, crumb, cookies ni cabeceras.
+VALUATION_REASONS = ("vacía", "sin Market Cap", "sin medida núcleo")   # + "excepción:<clase>"
+_VAL_DIAG_DONE = False
+
+
+@contextlib.contextmanager
+def _yf_raise_exceptions():
+    """`yf.config.debug.hide_exceptions = False` durante el bloque y restaurado al salir, pase lo que pase. Sin `yf.config` (otra
+    versión de yfinance) no hace nada."""
+    dbg = getattr(getattr(yf, "config", None), "debug", None)
+    if dbg is None:
+        yield
+        return
+    prev = dbg.hide_exceptions
+    dbg.hide_exceptions = False
+    try:
+        yield
+    finally:
+        dbg.hide_exceptions = prev
+
+
+def _valuation_reason(df, val):
+    """Motivo en clase cerrada por el que la tabla no vale, o None si vale: «vacía» (sin filas o sin columna Current), «sin Market Cap»
+    (el parser no encontró una capitalización > 0) o «sin medida núcleo» (hay capitalización pero ni EV, ni P/E, ni EV/EBITDA)."""
+    if _val_usable(val):
+        return None
+    if df is None or getattr(df, "empty", True) or "Current" not in getattr(df, "columns", ()):
+        return "vacía"
+    return "sin Market Cap" if not val else "sin medida núcleo"
+
+
+def _valuation_request(t):
+    """URL y parámetros EXACTOS con los que yfinance 1.7.0 pide la tabla `trailing` (scrapers/quote.py, _fetch_valuation_measures):
+    hacen falta idénticos para que la lectura del diagnóstico sea un acierto de la caché lru y no una petición nueva."""
+    import pandas as pd
+    from yfinance.scrapers import quote as _yq
+    keys = list(_yq._VALUATION_MEASURE_LABELS.keys())
+    types = ",".join(f"trailing{k}" for k in keys)
+    period1 = int(datetime(2016, 12, 31).timestamp())
+    period2 = int(pd.Timestamp.now("UTC").ceil("D").timestamp())
+    sym = t.ticker
+    url = f"{_yq._BASE_URL_}/ws/fundamentals-timeseries/v1/finance/timeseries/{sym}"
+    return url, {"symbol": sym, "type": types, "period1": period1, "period2": period2}
+
+
+def _valuation_http_diag(t, symbol, exc=None):
+    """Una línea por run: código HTTP y claves de primer nivel (y del objeto `timeseries`/`finance`, más el nº de elementos de
+    `result`) de la respuesta de la tabla, sin valores. Si la llamada lanzó antes de tener respuesta (429, timeout), lo dice sin leer
+    nada: una excepción no queda en la caché y leerla sería una petición nueva."""
+    global _VAL_DIAG_DONE
+    if _VAL_DIAG_DONE:
+        return
+    _VAL_DIAG_DONE = True
+    head = f"  tabla de valoración (diagnóstico, 1 por run, {symbol}):"
+    if exc is not None and not isinstance(exc, ValueError):      # ValueError/JSONDecodeError = hubo respuesta (quedó en caché)
+        print(f"{head} sin respuesta (excepción:{type(exc).__name__})", file=sys.stderr)
+        return
+    try:
+        from yfinance.data import YfData
+        url, params = _valuation_request(t)
+        before = YfData.cache_get.cache_info()
+        resp = t._data.cache_get(url, params=params)            # mismos argumentos (posicional + params) que yfinance: misma clave
+        after = YfData.cache_get.cache_info()
+        hit = after.hits > before.hits and after.misses == before.misses
+        parts = [f"HTTP {int(resp.status_code)}"]
+        try:
+            body = json.loads(resp.text)
+        except (TypeError, ValueError):
+            body = None
+        if isinstance(body, dict):
+            parts.append(f"claves {sorted(body)}")
+            for k in ("timeseries", "finance"):
+                inner = body.get(k)
+                if isinstance(inner, dict):
+                    res = inner.get("result")
+                    parts.append(f"{k}: claves {sorted(inner)}, result: " + (f"{len(res)} elementos" if isinstance(res, list) else type(res).__name__))
+        else:
+            parts.append("cuerpo no JSON")
+        parts.append("caché: sí" if hit else "caché: NO (se hizo 1 petición más)")
+        print(f"{head} " + "; ".join(parts), file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 - el diagnóstico nunca rompe el run
+        print(f"{head} no disponible ({type(e).__name__})", file=sys.stderr)
+
+
 def fetch_stock_profile(symbol):
     """Yahoo: Ticker.info (profile, margins, balance sheet...) + the Valuation Measures table (market cap, EV, P/Es, EV/EBITDA)
     -> parse + merge. {} on total failure (caller falls back to the previous feed). The valuation table failing alone is not
-    fatal: `info` figures are used and the `_valuation` marker says so (popped by attach_profiles, logged, never published)."""
+    fatal: `info` figures are used and the `_valuation` marker says so (popped by attach_profiles, logged, never published);
+    `_valuation_reason` carries the closed-class reason of the last attempt (also popped, never published)."""
     if _budget_exhausted(_DEADLINE) or _YF_ABANDONED:
         return {}
     for i in range(2):
@@ -766,23 +859,32 @@ def fetch_stock_profile(symbol):
             prof = parse_stock_profile(t.info)
             _yf_ok()
             if prof:
-                val = {}
+                val, reasons = {}, []
                 for j in range(2):   # the table is a separate request: one retry before falling back to `info`
+                    df = None
                     try:
                         _yf_pace()
-                        val = parse_valuation_measures(t.get_valuation_measures(freq="trailing", periods=0))
-                        if _val_usable(val):
+                        with _yf_raise_exceptions():
+                            df = t.get_valuation_measures(freq="trailing", periods=0)
+                        _valuation_http_diag(t, symbol)
+                        val = parse_valuation_measures(df)
+                        why = _valuation_reason(df, val)
+                        if why is None:
                             break
+                        reasons.append(why)
                     except YahooStop:
                         val = {}
                         break
                     except Exception as e:
-                        print(f"  ! valuation table attempt {j + 1} failed for {symbol}: {type(e).__name__}: {e}", file=sys.stderr)
+                        _valuation_http_diag(t, symbol, e)
+                        reasons.append(f"excepción:{type(e).__name__}")
                         if _is_rate_limit(e):
                             _yf_rate_limited(symbol, pause=False)    # se cuenta (puede abandonar Yahoo); el reintento ya espera abajo
-                    val = {}
+                        val = {}
                     if j == 0:
                         time.sleep(random.uniform(0.5, 1.5))
+                if reasons and not _val_usable(val):
+                    print(f"  ! tabla de valoración {symbol}: {' / '.join(reasons)}: se usan las cifras de info", file=sys.stderr)
                 if val:
                     old_ev, old_mc = prof.get("enterprise_value"), prof.get("market_cap")
                     new_ev, new_mc = val.get("enterprise_value"), val.get("market_cap")
@@ -800,6 +902,7 @@ def fetch_stock_profile(symbol):
                         print(f"  ! {symbol}: sin tabla de valoración y el EV de info ({ev / mc:.1f}x la capitalización) no es creíble: no se publica EV ni EV/EBITDA", file=sys.stderr)
                 prof = merge_valuation(prof, val)
                 prof["_valuation"] = _val_usable(val)
+                prof["_valuation_reason"] = None if prof["_valuation"] else (reasons[-1] if reasons else None)
                 return prof
         except YahooStop:
             return {}
@@ -855,6 +958,8 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     global _LAST_VALUATION
     streak, fresh, kept, val_ok = 0, 0, 0, 0
+    why = {r: 0 for r in VALUATION_REASONS}
+    why["excepción"] = 0
     for s in stocks:
         prof = {}
         old = prev_by_sym.get(s.get("symbol")) or {}
@@ -872,6 +977,9 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
         if prof:
             if prof.pop("_valuation", None):
                 val_ok += 1
+            reason = prof.pop("_valuation_reason", None)
+            if reason:
+                why["excepción" if reason.startswith("excepción:") else reason] += 1
             _profile_warnings(s.get("symbol"), prof, old)
             s.update(prof)
             s["profile_as_of"] = today
@@ -895,6 +1003,8 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
     # Per-field coverage, so the log shows at a glance whether Yahoo is returning each metric (a field that drops to 0
     # across the board means Yahoo renamed it). Missing values are normal for banks / loss-makers / foreign listings.
     _LAST_VALUATION = {"table": val_ok, "fresh": fresh}
+    print(f"  tabla: {val_ok}/{len(stocks)} (vacías {why['vacía']}, sin cap {why['sin Market Cap']}, sin núcleo {why['sin medida núcleo']}, "
+          f"excepciones {why['excepción']})")
     cov = ", ".join(f"{k} {sum(1 for s in stocks if k in s)}" for k in PROFILE_FIELDS if k not in ("cap_currency", "financial_currency"))
     print(f"  profile coverage (of {len(stocks)} stocks): {cov}")
     return stocks

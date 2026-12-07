@@ -1,0 +1,15 @@
+escenario              peticiones_tabla  _valuation  429_contados  espera_s  stderr
+ok_200                 1                 True        0             0.21      ['  ~ SYN: capitalización de info (2,318,000,000,000) != tabla de valoración (2,010,000,000,000): se usa la tabla']
+vacio_200              1                 False       0             1.9       []
+sin_marketcap_200      1                 False       0             2.02      []
+sin_nucleo_200         1                 False       0             1.34      []
+crumb_401_json         1                 False       0             1.99      []
+html_200               1                 False       0             1.79      ['Failed to fetch valuation measures: Expecting value: line 1 column 1 (char 0)']
+429                    1                 False       0             1.92      ['Failed to fetch valuation measures: Too Many Requests. Rate limited. Try after a while.']
+timeout                1                 False       0             1.67      ['Failed to fetch valuation measures: ']
+vacio_200 -> ok_200    1                 False       0             1.98      []
+
+30 acciones, tabla OK: peticiones a Yahoo (contador del feed) 60, peticiones reales a la tabla 30, espera virtual 27.9 s
+    valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): 30 of 30 fresh profiles
+30 acciones, tabla vacía: peticiones a Yahoo (contador del feed) 90, peticiones reales a la tabla 30, espera virtual 69.0 s
+    valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): 0 of 30 fresh profiles  <-- the rest use Ticker.info figures, which can be wrong for ADRs
