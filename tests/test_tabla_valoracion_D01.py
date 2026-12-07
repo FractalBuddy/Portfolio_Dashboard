@@ -20,9 +20,15 @@ def _limpio(monkeypatch):
     monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
     monkeypatch.setattr(fm, "_YF_ABANDONED", False)
     monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+    # Estado conocido: el valor por defecto de yfinance (True). Otro test del mismo proceso (test_fund_probe_core: la sonda de fondos lo
+    # pone a False a propósito en SU proceso) puede haberlo dejado cambiado; aquí se fija y al final se devuelve como estaba.
+    antes = yf.config.debug.hide_exceptions
+    yf.config.debug.hide_exceptions = True
     yield
     YfData.cache_get.cache_clear()
-    assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+    despues = yf.config.debug.hide_exceptions
+    yf.config.debug.hide_exceptions = antes
+    assert despues is True                              # fetch_market_data nunca deja cambiada la configuración global de yfinance
 
 
 def _lineas_tabla(err, symbol="SYN"):
