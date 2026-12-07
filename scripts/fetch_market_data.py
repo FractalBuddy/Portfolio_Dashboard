@@ -811,8 +811,8 @@ def merge_valuation(prof, val, cap_from_info=False):
     return merged
 
 
-# Banda de plausibilidad EV / capitalización: la MISMA que se aplica al EV de `info` sin tabla (fetch_stock_profile) y la que usa el
-# aviso _profile_warnings y el dashboard para ocultar EV y EV/EBITDA.
+# Banda de plausibilidad EV / capitalización: la MISMA que se aplica al EV de `info` sin tabla (fetch_stock_profile) y la del aviso
+# _profile_warnings (ambos con el literal; esta constante solo la usa el camino de la tabla sin cap, D-01c).
 _EV_CAP_BAND = (0.25, 4)
 
 
