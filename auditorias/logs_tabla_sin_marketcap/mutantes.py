@@ -57,6 +57,17 @@ MUT = {
          "    if not (isinstance(nocap, int) and not isinstance(nocap, bool) and 0 <= nocap <= table):",
          "    if False:", T2),
     ],
+    "P3": [
+        ("se reintenta todo motivo (como antes)", FM,
+         '                        if why != "vacía":\n', '                        if False:\n', T2),
+        ("no se reintenta nunca", FM,
+         '                        if why != "vacía":\n', '                        if True:\n', T2),
+        ("se reintenta solo «sin Market Cap» (al revés)", FM,
+         '                        if why != "vacía":\n', '                        if why != "sin Market Cap":\n', T2),
+        ("un 429 de la tabla se reintenta", FM,
+         "                            _yf_rate_limited(symbol, pause=False)\n                            break",
+         "                            _yf_rate_limited(symbol, pause=False)", T2),
+    ],
 }
 
 

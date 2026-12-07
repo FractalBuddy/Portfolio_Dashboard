@@ -1,0 +1,5 @@
+$ python auditorias/logs_tabla_sin_marketcap/mutantes.py P3
+MUTANTE se reintenta todo motivo (como antes): CAZADO -> 1 failed, 26 passed in 0.87s
+MUTANTE no se reintenta nunca: CAZADO -> 1 failed, 21 passed in 0.60s
+MUTANTE se reintenta solo «sin Market Cap» (al revés): CAZADO -> 1 failed, 21 passed in 0.61s
+MUTANTE un 429 de la tabla se reintenta: CAZADO -> 1 failed, 25 passed in 0.63s

@@ -75,21 +75,30 @@ def run_30(tabla_por_simbolo, n=30):
     finally:
         mp.undo()
     return {"peticiones_yahoo": fm._YF_REQS, "peticiones_tabla": mundo.peticiones_tabla, "espera_s": round(dormido[0], 1),
+            "abandonado": fm._YF_ABANDONED, "429_contados": fm._YF_429_TOTAL,
             "resumen": [ln for ln in out.getvalue().splitlines() if "tabla" in ln or "valuation" in ln]}
 
 
 def main():
     print("%-22s %-17s %-11s %-13s %-9s %s" % ("escenario", "peticiones_tabla", "_valuation", "429_contados", "espera_s", "stderr"))
-    for esc in ("ok_200", "vacio_200", "sin_marketcap_200", "sin_nucleo_200", "crumb_401_json", "html_200", "429", "timeout"):
+    for esc in ("ok_200", "vacio_200", "sin_marketcap_200", "sin_nucleo_200", "crumb_401_json", "html_200", "429", "timeout",
+                "sin_cap_9_series_200", "sin_cap_ps_pb_200"):
+        if esc not in F.ESCENARIOS:
+            continue
         r = un_simbolo([esc])
         print("%-22s %-17s %-11s %-13s %-9s %s" % (esc, r["peticiones_tabla"], r["_valuation"], r["429_contados"], r["espera_s"], r["stderr"]))
     r = un_simbolo(["vacio_200", "ok_200"])
     print("%-22s %-17s %-11s %-13s %-9s %s" % ("vacio_200 -> ok_200", r["peticiones_tabla"], r["_valuation"], r["429_contados"], r["espera_s"], r["stderr"]))
     print()
-    for nombre, tabla in (("30 acciones, tabla OK", ["ok_200"]), ("30 acciones, tabla vacía", ["vacio_200"])):
+    # D-01c: «tabla sin cap» = la hipótesis del log del 2026-12-07 (9 series, Market Cap sin puntos); «sin cap ni núcleo» = solo P/S, P/B.
+    for nombre, tabla in (("30 acciones, tabla OK", ["ok_200"]), ("30 acciones, tabla sin cap", ["sin_cap_9_series_200"]),
+                          ("30 acciones, tabla sin cap ni núcleo", ["sin_cap_ps_pb_200"]), ("30 acciones, tabla vacía", ["vacio_200"]),
+                          ("30 acciones, 429 en la tabla", ["429"])):
+        if any(t not in F.ESCENARIOS for t in tabla):
+            continue
         r = run_30(tabla)
-        print("%s: peticiones a Yahoo (contador del feed) %d, peticiones reales a la tabla %d, espera virtual %.1f s"
-              % (nombre, r["peticiones_yahoo"], r["peticiones_tabla"], r["espera_s"]))
+        print("%s: peticiones a Yahoo (contador del feed) %d, peticiones reales a la tabla %d, espera virtual %.1f s, 429 contados %d, "
+              "Yahoo abandonado %s" % (nombre, r["peticiones_yahoo"], r["peticiones_tabla"], r["espera_s"], r["429_contados"], r["abandonado"]))
         for ln in r["resumen"]:
             print("    " + ln.strip())
 

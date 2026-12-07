@@ -981,6 +981,10 @@ def fetch_stock_profile(symbol):
                                 val, nocap = nc, True
                                 break
                         reasons.append(why)
+                        if why != "vacía":
+                            # D-01c: Yahoo respondió con series (sin cap o sin núcleo): pedir lo mismo otra vez da lo mismo y cuesta una
+                            # petición real por símbolo. Solo se reintenta una respuesta vacía o una excepción (salvo 429, abajo).
+                            break
                     except YahooStop:
                         val = {}
                         break

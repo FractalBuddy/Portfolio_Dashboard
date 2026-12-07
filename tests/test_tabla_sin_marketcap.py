@@ -256,3 +256,40 @@ def test_P2_health_con_nocap_pasa_el_esquema_del_sanity_check(monkeypatch):
     h = fm.compute_health({"stocks": [{"symbol": "S%d" % i, "market_cap": 1} for i in range(30)]})
     assert sc._schema_problems({"health": h}) == []
     assert set(h["profiles"]) <= sc._DICT_SCHEMA["health.profiles"]
+
+
+# ============================================================ Punto 3: el 2.º intento solo cuando puede servir
+@pytest.mark.parametrize("esc, peticiones, motivo", [
+    ("vacio_200", 2, "vacía / vacía"),                                   # respuesta vacía: sí se reintenta
+    ("crumb_401_json", 2, "vacía / vacía"),
+    ("timeout", 2, "excepción:TimeoutError / excepción:TimeoutError"),   # red/excepción: sí
+    ("html_200", 2, "excepción:JSONDecodeError / excepción:JSONDecodeError"),
+    ("429", 1, "excepción:YFRateLimitError:"),                           # 429: nunca (ya era así)
+    ("sin_cap_ps_pb_200", 1, "sin Market Cap:"),                         # respuesta válida sin cap: NO
+    ("sin_nucleo_200", 1, "sin medida núcleo:"),                         # respuesta válida sin núcleo: NO
+])
+def test_P3_reintento_solo_si_excepcion_o_vacia(monkeypatch, capsys, esc, peticiones, motivo):
+    mundo = F.instalar(monkeypatch, fm, [esc], INFO)
+    p = fm.fetch_stock_profile("SYN")
+    lineas = _lineas(capsys.readouterr().err)
+    assert mundo.peticiones_tabla == peticiones, (esc, mundo.peticiones_tabla)
+    assert p["_valuation"] is False and len(lineas) == 1 and motivo in lineas[0], lineas
+
+
+def test_P3_sin_cap_valida_pero_info_sin_cap_no_reintenta(monkeypatch):
+    info = {k: v for k, v in INFO.items() if k != "marketCap"}
+    mundo = F.instalar(monkeypatch, fm, ["sin_cap_9_series_200", "ok_200"], info)
+    p = fm.fetch_stock_profile("SYN")
+    assert mundo.peticiones_tabla == 1 and p["_valuation"] is False      # NO pide otra vez aunque la 2.ª fuese buena
+
+
+def test_P3_vacia_y_luego_buena_se_sigue_recuperando(monkeypatch):
+    mundo = F.instalar(monkeypatch, fm, ["vacio_200", "sin_cap_9_series_200"], INFO)
+    p = fm.fetch_stock_profile("SYN")
+    assert mundo.peticiones_tabla == 2 and p["_valuation"] is True and p["_valuation_nocap"] is True
+
+
+def test_P3_30_acciones_sin_cap_ni_nucleo_son_30_peticiones_no_60(monkeypatch):
+    mundo = F.instalar(monkeypatch, fm, ["sin_cap_ps_pb_200"], INFO)
+    fm.attach_profiles([{"symbol": "S%02d" % i} for i in range(30)], {})
+    assert mundo.peticiones_tabla == 30
