@@ -112,3 +112,147 @@ def test_P1_resumen_cuenta_solo_perfiles_frescos(monkeypatch, capsys):
     out = capsys.readouterr().out
     res = [ln for ln in out.splitlines() if ln.strip().startswith("tabla, medidas con valor")]
     assert res and "Market Cap 1/2" in res[0] and "P/E 1/2" in res[0] and "EV 0/2" in res[0]
+
+
+# ============================================================ Punto 2: tabla sin cap con núcleo -> cifras de la tabla + cap de info
+CAP_INFO = 2318000000000
+
+
+def _lineas(err, symbol="SYN"):
+    return [ln for ln in err.splitlines() if ("tabla de valoración %s:" % symbol) in ln]
+
+
+def _solo_info():
+    """Lo que se publica hoy sin tabla: el perfil de info, sin marcadores (referencia de «comportamiento actual»)."""
+    return fm.parse_stock_profile(dict(INFO))
+
+
+def _publicado(p):
+    return {k: v for k, v in p.items() if not k.startswith("_")}
+
+
+def test_P2_parser_por_defecto_igual_que_antes_y_tolerante_a_peticion():
+    df = pd.DataFrame({"Current": [np.nan, 1.93e12, 33.67, -4.0, 20000.0]},
+                      index=["Market Cap", "Enterprise Value", "Trailing P/E", "Forward P/E", "Enterprise Value/EBITDA"])
+    assert fm.parse_valuation_measures(df) == {}                                     # contrato de siempre: sin cap, nada
+    v = fm.parse_valuation_measures(df, require_cap=False)
+    assert v == {"enterprise_value": 1930000000000, "pe_trailing": 33.67}           # (c) <= 0 y >= 10000 fuera, como hoy
+    assert "market_cap" not in v                                                    # NO se inventa una capitalización
+
+
+def test_P2_val_usable_y_merge_por_defecto_igual_que_antes():
+    info = _solo_info()
+    assert not fm._val_usable({"pe_forward": 3}) and fm.merge_valuation(info, {"pe_forward": 3}) == info
+    assert fm._val_usable({"pe_forward": 3}, CAP_INFO) and not fm._val_usable({"ps": 3}, CAP_INFO)
+    assert not fm._val_usable({"pe_forward": 3}, 0) and not fm._val_usable({"pe_forward": 3}, None)
+    m = fm.merge_valuation(info, {"enterprise_value": 1930000000000, "pe_trailing": 33.67}, cap_from_info=True)
+    assert m["market_cap"] == CAP_INFO and m["enterprise_value"] == 1930000000000 and m["pe_trailing"] == 33.67
+    # (a) lo que la tabla no trae NO se completa con info: ni forward P/E ni EV/EBITDA de info junto al EV de la tabla
+    assert "pe_forward" not in m and "ev_ebitda" not in m
+
+
+def test_P2_tabla_completa_manda_la_cap_de_la_tabla(monkeypatch, capsys):     # (d)
+    mundo = F.instalar(monkeypatch, fm, ["ok_200"], INFO)
+    p = fm.fetch_stock_profile("SYN")
+    assert p["_valuation"] is True and p["_valuation_nocap"] is False
+    assert p["market_cap"] == 2010000000000 and p["market_cap"] != CAP_INFO and p["enterprise_value"] == 1930000000000
+    assert mundo.peticiones_tabla == 1
+    assert not [ln for ln in _lineas(capsys.readouterr().err) if "sin cap" in ln]
+
+
+@pytest.mark.parametrize("esc", ["sin_cap_9_series_200", "sin_cap_ev_pe_200"])
+def test_P2_sin_cap_con_ev_y_pe_usa_la_tabla_y_la_cap_de_info(monkeypatch, capsys, esc):
+    F.instalar(monkeypatch, fm, [esc], INFO)
+    p = fm.fetch_stock_profile("SYN")
+    err = capsys.readouterr().err
+    assert p["_valuation"] is True and p["_valuation_nocap"] is True and p["_valuation_reason"] is None
+    assert p["market_cap"] == CAP_INFO                                   # cap de info (la tabla no la trae)
+    assert p["enterprise_value"] == 1930000000000 and p["pe_trailing"] == 33.67   # cifras de la tabla, no las de info
+    assert p["enterprise_value"] != 2200000000000 and p["pe_trailing"] != 32.48
+    lineas = _lineas(err)
+    assert lineas == ["  ~ tabla de valoración SYN: tabla sin cap: EV/P-E de la tabla + cap de info"], err
+    assert "se usan las cifras de info" not in err
+    if esc == "sin_cap_ev_pe_200":
+        # (a) la tabla no trae forward P/E ni EV/EBITDA: NO se publica el de info (ni un EV/EBITDA calculado mezclando fuentes)
+        for k in ("pe_forward", "ev_ebitda", "peg", "ps", "pb", "ev_revenue"):
+            assert k not in p, k
+    else:
+        assert p["ev_ebitda"] == 18.19 and p["pe_forward"] == 21.41 and p["ps"] == 16.81
+
+
+def test_P2_sin_cap_con_solo_ps_y_pb_no_es_nucleo_sigue_siendo_info(monkeypatch, capsys):   # (e)
+    F.instalar(monkeypatch, fm, ["sin_cap_ps_pb_200"], INFO)
+    p = fm.fetch_stock_profile("SYN")
+    err = capsys.readouterr().err
+    assert p["_valuation"] is False and p["_valuation_nocap"] is False and p["_valuation_reason"] == "sin Market Cap"
+    assert _publicado(p) == _solo_info()                                 # exactamente lo de hoy (info)
+    assert "ps" not in p and "pb" not in p                               # NO: P/S y P/B sueltos de la tabla
+    assert "tabla sin cap" not in err and "se usan las cifras de info" in err
+
+
+def test_P2_sin_cap_con_ev_absurdo_descarta_el_ev_y_conserva_el_pe(monkeypatch, capsys):   # (b)
+    F.instalar(monkeypatch, fm, ["sin_cap_ev_absurdo_200"], INFO)
+    p = fm.fetch_stock_profile("SYN")
+    err = capsys.readouterr().err
+    assert p["_valuation"] is True and p["_valuation_nocap"] is True
+    assert p["pe_trailing"] == 33.67 and p["market_cap"] == CAP_INFO
+    # NO: ni el EV absurdo, ni los ratios de la tabla calculados con él, ni el EV / EV/EBITDA de info
+    for k in ("enterprise_value", "ev_ebitda", "ev_revenue"):
+        assert k not in p, k
+    assert any("EV de la tabla (54.8x la capitalización de info) no es creíble" in ln for ln in err.splitlines()), err
+    assert not re.search(r"\d{9,}", err.replace(",", ""))               # la línea no imprime cifras absolutas
+
+
+def test_P2_sin_cap_fuera_de_rango_se_descartan_como_hoy(monkeypatch):   # (c)
+    F.instalar(monkeypatch, fm, ["sin_cap_fuera_rango_200"], INFO)
+    p = fm.fetch_stock_profile("SYN")
+    assert p["_valuation"] is True and p["_valuation_nocap"] is True
+    assert p["enterprise_value"] == 1930000000000 and p["peg"] == 0.86
+    for k in ("pe_trailing", "pe_forward", "ev_ebitda"):                 # ni el de la tabla (fuera de rango) ni el de info
+        assert k not in p, k
+
+
+def test_P2_sin_cap_y_sin_cap_en_info_sigue_siendo_info(monkeypatch):
+    info = {k: v for k, v in INFO.items() if k != "marketCap"}
+    F.instalar(monkeypatch, fm, ["sin_cap_9_series_200"], info)
+    p = fm.fetch_stock_profile("SYN")
+    assert p["_valuation"] is False and p["_valuation_nocap"] is False and p["_valuation_reason"] == "sin Market Cap"
+    assert _publicado(p) == fm.parse_stock_profile(info) and "pe_trailing" in p and p["pe_trailing"] == 32.48
+
+
+@pytest.mark.parametrize("esc", ["vacio_200", "timeout", "html_200"])
+def test_P2_tabla_vacia_o_excepcion_es_el_comportamiento_de_hoy(monkeypatch, esc):   # (e)
+    F.instalar(monkeypatch, fm, [esc], INFO)
+    p = fm.fetch_stock_profile("SYN")
+    assert p["_valuation"] is False and p["_valuation_nocap"] is False
+    assert _publicado(p) == _solo_info()
+
+
+def test_P2_recuentos_y_resumen_con_tabla_sin_cap(monkeypatch, capsys):
+    _por_simbolo(monkeypatch, {"A": "ok_200", "B": "sin_cap_9_series_200", "C": "sin_cap_ev_pe_200", "D": "sin_cap_ps_pb_200",
+                               "E": "vacio_200"})
+    monkeypatch.setattr(fm, "_LAST_VALUATION", dict(fm._LAST_VALUATION))
+    stocks = fm.attach_profiles([{"symbol": s} for s in "ABCDE"], {})
+    out = capsys.readouterr().out
+    assert fm._LAST_VALUATION == {"table": 3, "table_nocap": 2, "fresh": 5, "reused": 0}
+    res = [ln for ln in out.splitlines() if re.search(r"^\s*tabla: \d+/\d+", ln)]
+    assert res == ["  tabla: 3/5 (vacías 1, sin cap 1, sin núcleo 0, excepciones 0); 2 de ellas sin cap en la tabla: "
+                   "EV/P-E de la tabla + cap de info"], out
+    assert all(not any(k.startswith("_valuation") for k in s) for s in stocks)      # NO se publican los marcadores
+    h = fm.compute_health({"stocks": stocks})["profiles"]
+    assert h["valuation_table"] == 3 and h["valuation_table_nocap"] == 2
+
+
+def test_P2_resumen_sin_tablas_sin_cap_no_cambia_la_linea(monkeypatch, capsys):
+    _por_simbolo(monkeypatch, {"A": "ok_200", "B": "vacio_200"})
+    fm.attach_profiles([{"symbol": s} for s in "AB"], {})
+    res = [ln for ln in capsys.readouterr().out.splitlines() if re.search(r"^\s*tabla: \d+/\d+", ln)]
+    assert res == ["  tabla: 1/2 (vacías 1, sin cap 0, sin núcleo 0, excepciones 0)"]   # idéntica a la de main
+
+
+def test_P2_health_con_nocap_pasa_el_esquema_del_sanity_check(monkeypatch):
+    import sanity_check as sc
+    monkeypatch.setattr(fm, "_LAST_VALUATION", {"table": 30, "table_nocap": 30, "fresh": 30, "reused": 0})
+    h = fm.compute_health({"stocks": [{"symbol": "S%d" % i, "market_cap": 1} for i in range(30)]})
+    assert sc._schema_problems({"health": h}) == []
+    assert set(h["profiles"]) <= sc._DICT_SCHEMA["health.profiles"]

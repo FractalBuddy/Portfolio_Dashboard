@@ -217,3 +217,46 @@ def test_wf_collect_info(sandbox):
     lines = out.read_text().splitlines()
     assert r.returncode == 0 and len(lines) == 1 and lines[0].startswith("info=tabla baja")
     assert not list(sandbox.work.glob("PWNED*")) and r.stdout.count("::notice::") == 1 and "\n::error::" not in r.stdout
+
+
+# ============================================================ D-01c: tabla sin cap (cifras de la tabla + cap de info)
+def _feed_nocap(stocks=30, fresh=30, table=30, nocap=30):
+    d, m = _feed(stocks=stocks, fresh=fresh, table=table)
+    d["health"]["profiles"]["valuation_table_nocap"] = nocap
+    return d, m
+
+
+def test_D01c_tabla_sin_cap_usada_no_avisa_de_tabla_baja():
+    d, m = _feed_nocap(table=30, nocap=30)
+    prev, _ = _feed_nocap(table=30, nocap=30)
+    errs, warns = run(d, m, prev)
+    assert errs == [] and _tabla(warns) == []                        # NO: ni Info ni Alert de «tabla baja»
+
+
+def test_D01c_campo_nocap_en_el_esquema_y_sin_el_campo_igual_que_antes():
+    d, m = _feed_nocap(table=30, nocap=12)
+    assert run(d, m, None)[0] == []
+    d, m = _feed(table=30)                                           # feed anterior a este cambio (sin el campo): sigue valiendo
+    assert run(d, m, None)[0] == [] and _tabla(run(d, m, None)[1]) == []
+
+
+def test_D01c_tabla_baja_dice_cuantas_eran_sin_cap():
+    d, m = _feed_nocap(table=10, nocap=4)
+    errs, warns = run(d, m, None)
+    info = _tabla(warns, sc.Info)
+    assert errs == [] and len(info) == 1 and "10 de 30" in info[0] and "4 de ellas sin cap en la tabla (cap de info)" in info[0]
+    d, m = _feed(table=10)
+    assert "sin cap" not in _tabla(run(d, m, None)[1])[0]            # sin el campo, el texto de siempre
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("bad", [-1, 31, "x", True, 1.5, None])
+def test_D01c_nocap_invalido_no_se_juzga_la_tabla_y_se_dice(bad):
+    d, m = _feed_nocap(table=30, nocap=0)
+    d["health"]["profiles"]["valuation_table_nocap"] = bad
+    errs, warns = run(d, m, None)
+    assert errs == []
+    t = _tabla(warns)
+    assert len(t) == 1 and "valuation_table_nocap" in t[0] and type(t[0]) is str     # aviso de log, NO correo ni /log

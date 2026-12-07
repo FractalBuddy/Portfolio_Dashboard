@@ -39,7 +39,9 @@ def _lineas_tabla(err, symbol="SYN"):
 @pytest.mark.parametrize("esc, motivo", [
     ("vacio_200", "vacía"),
     ("crumb_401_json", "vacía"),
-    ("sin_marketcap_200", "sin Market Cap"),
+    # REQUISITO CAMBIADO (D-01c): sin cap pero con EV/P-E la tabla ya se usa con la cap de info (test_tabla_sin_marketcap.py); el motivo
+    # «sin Market Cap» queda para una tabla sin cap y sin medida núcleo (solo P/S y P/B).
+    ("sin_cap_ps_pb_200", "sin Market Cap"),
     ("sin_nucleo_200", "sin medida núcleo"),
     ("html_200", "excepción:JSONDecodeError"),
     ("timeout", "excepción:TimeoutError"),
@@ -137,7 +139,8 @@ def test_P1_diagnostico_con_cuerpo_no_json_lee_la_cache(monkeypatch, capsys):
 
 
 def test_P1_resumen_de_run(monkeypatch, capsys):
-    tabla = {"A": "ok_200", "B": "vacio_200", "C": "sin_marketcap_200", "D": "sin_nucleo_200", "E": "timeout"}
+    # REQUISITO CAMBIADO (D-01c): C era "sin_marketcap_200" (con EV/P-E), que ahora cuenta como tabla; ver test_tabla_sin_marketcap.py
+    tabla = {"A": "ok_200", "B": "vacio_200", "C": "sin_cap_ps_pb_200", "D": "sin_nucleo_200", "E": "timeout"}
     mundo = F.instalar(monkeypatch, fm, ["ok_200"], INFO)
     real = F.Mundo.get
 
