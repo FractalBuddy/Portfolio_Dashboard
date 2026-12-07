@@ -42,6 +42,11 @@ class Alert(str):
     Los avisos que no son Alert (un tropiezo puntual de Yahoo, información) solo quedan en el log."""
 
 
+class Info(str):
+    """Aviso informativo: el feed se publica con un dato de respaldo que es bueno, pero conviene que quede constancia fuera del log de
+    Actions. El workflow lo manda a Healthchecks como /log (no cambia el estado del check, no manda correo). Tampoco es un Alert."""
+
+
 # Listas de filas con `symbol`; solo las cuatro primeras y `funds` llevan histórico.
 SYMBOL_LISTS = ("indices", "stocks", "funds", "commodities", "forex", "heatmap", "sector_heatmap")
 HISTORY_LISTS = ("indices", "stocks", "funds", "commodities", "forex")
@@ -57,6 +62,7 @@ MIN_FRESH_FRACTION = 0.5         # "mayoría": al menos la mitad de los símbolo
 STALE_REUSE_WARN_DAYS = 7        # aviso si tipos/IPC reutilizados llevan tanto sin refrescarse
 MAX_STALE_ROWS_FRACTION = 0.3    # más de este % de una lista con precio antiguo (stale) = Yahoo roto, no se publica
 PROFILE_WARN_DAYS = 7            # aviso si los fundamentales de las acciones llevan tanto sin refrescarse
+VALUATION_TABLE_MIN_FRACTION = 0.6  # tabla de valoración / perfiles frescos, y perfiles frescos / acciones (D-03)
 STALE_ALERT_DAYS = 2             # una fila con precio antiguo desde hace tanto ya no es un tropiezo puntual de Yahoo: se avisa al dueño
 STALE_ALERT_FRACTION = 0.2       # ...o si una lista entera (>= 20 %) lleva precio antiguo hoy
 PROFILE_COVERAGE_DROP = 0.6      # aviso si el nº de acciones con perfil cae por debajo de este % del feed anterior
@@ -236,7 +242,7 @@ _DICT_SCHEMA = {   # secciones de un solo objeto: ruta -> claves permitidas
     "staking": frozenset({"eth_lido"}),
     "staking.eth_lido": frozenset({"apr", "apr_sma7", "as_of", "source"}) | _STALE,
     "health": frozenset({"stale_symbols", "history_reused", "profiles", "fx_stale", "budget_exhausted"}),
-    "health.profiles": frozenset({"stocks", "with_data", "valuation_table", "oldest_days", "older_than_7d"}),
+    "health.profiles": frozenset({"stocks", "with_data", "fresh", "reused", "valuation_table", "oldest_days", "older_than_7d"}),
 }
 _SYMBOL_RE = re.compile(r"^[A-Za-z0-9.^=\-]{1,15}$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -354,6 +360,51 @@ def _schema_problems(d):
     if isinstance(d.get("generated_at"), str):
         text("generated_at", d["generated_at"], "raíz")
     return out
+
+
+def _profile_counts(d):
+    """(acciones, frescos, reutilizados, con tabla) de `health.profiles`, o None si falta alguno o no es un entero (bool no cuenta)."""
+    h = d.get("health") if isinstance(d, dict) and isinstance(d.get("health"), dict) else {}
+    p = h.get("profiles") if isinstance(h.get("profiles"), dict) else {}
+    vals = tuple(p.get(k) for k in ("stocks", "fresh", "reused", "valuation_table"))
+    if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in vals):
+        return None
+    return vals
+
+
+def _table_low(stocks, fresh, table):
+    """La tabla cubre menos del 60 % de los perfiles frescos (sin perfiles frescos tampoco hay tabla: cuenta como baja)."""
+    return table < VALUATION_TABLE_MIN_FRACTION * fresh if fresh else stocks > 0
+
+
+def _valuation_table_warning(d, prev):
+    """Aviso de la tabla de valoración (D-03) o None. Dice lo medido (tabla en N de M acciones; F frescos, R reutilizados, S sin datos)
+    sin suponer la causa. El umbral de la tabla se mide sobre los perfiles FRESCOS (los únicos para los que se pide).
+      * faltan perfiles frescos (< 60 % de las acciones)          -> Alert (correo): lo publicado es en parte del feed anterior;
+      * perfiles frescos bien, tabla < 60 % de ellos, 2.º run seguido -> Alert (correo);
+      * perfiles frescos bien, tabla < 60 % de ellos, 1.er run       -> Info (/log): lo publicado son las cifras frescas de `info`.
+    Con menos de 5 acciones, o un feed sin los recuentos (anterior a este cambio), no se juzga."""
+    h = d.get("health") if isinstance(d.get("health"), dict) else {}
+    hp = h.get("profiles") if isinstance(h.get("profiles"), dict) else None
+    counts = _profile_counts(d)
+    if counts is None:
+        if isinstance(hp, dict) and "valuation_table" in hp:
+            return "health.profiles sin recuentos de perfiles frescos/reutilizados válidos: no se juzga la tabla de valoración"
+        return None
+    stocks, fresh, reused, table = counts
+    if stocks < 5:
+        return None
+    measured = ("tabla de valoración en %d de %d acciones (perfiles: %d frescos, %d reutilizados del feed anterior, %d sin datos)"
+                % (table, stocks, fresh, reused, max(0, stocks - fresh - reused)))
+    if fresh < VALUATION_TABLE_MIN_FRACTION * stocks:
+        return Alert("faltan perfiles frescos de Yahoo (info): " + measured)
+    if not _table_low(stocks, fresh, table):
+        return None
+    pc = _profile_counts(prev) if isinstance(prev, dict) else None
+    if pc is not None and pc[0] >= 5 and _table_low(pc[0], pc[1], pc[3]):
+        return Alert("%s; 2 runs seguidos por debajo del %d %% (el anterior: %d de %d)"
+                     % (measured, int(VALUATION_TABLE_MIN_FRACTION * 100), pc[3], pc[1]))
+    return Info("%s; se publican las cifras frescas de info (correo si se repite en el siguiente run)" % measured)
 
 
 def check(d, m, prev=None, *, data_bytes, prev_bytes=0, fred_key_set=False, today=None,
@@ -477,12 +528,10 @@ def check(d, m, prev=None, *, data_bytes, prev_bytes=0, fred_key_set=False, toda
         warnings.append(Alert("fundamentales de acciones desactualizados: %d de %d perfiles con más de %d días (Yahoo .info falla; el más antiguo, %d días)"
                         % (sum(1 for a in ages_p if a > PROFILE_WARN_DAYS), len(ages_p), PROFILE_WARN_DAYS, max(ages_p))))
     # Market cap / EV / P/E / EV/EBITDA come from Yahoo's Valuation Measures table; `info` (the fallback) has a wrong EV for some ADRs.
-    h_prof = (d.get("health") or {}).get("profiles") if isinstance(d.get("health"), dict) else None
-    if isinstance(h_prof, dict) and isinstance(h_prof.get("valuation_table"), int) and h_prof.get("with_data"):
-        fresh_with = h_prof["with_data"] - h_prof.get("older_than_7d", 0)
-        if fresh_with >= 5 and h_prof["valuation_table"] < 0.6 * fresh_with:
-            warnings.append(Alert("tabla de valoración de Yahoo (Ticker.valuation) en solo %d de %d perfiles: capitalización/EV/P/E vienen de `info`, menos fiable (¿cambió yfinance o Yahoo?)"
-                            % (h_prof["valuation_table"], fresh_with)))
+    # D-03: la tabla solo se pide para perfiles FRESCOS (los reutilizados del feed anterior no la piden), así que se compara con ellos.
+    table_msg = _valuation_table_warning(d, prev)
+    if table_msg is not None:
+        warnings.append(table_msg)
     # BE-15: market_mood / staking con datos antiguos o arrastrados del feed anterior (VIX, Fear & Greed, tasa de Lido...).
     stale_mood = []
     for sec in ("market_mood", "staking"):
@@ -663,6 +712,8 @@ def main(argv=None):
     ap.add_argument("--prev", default=None, help="feed publicado anteriormente (opcional)")
     ap.add_argument("--alerts-out", default=None,
                     help="fichero donde escribir, en UNA línea, los avisos que merecen que el dueño se entere (vacío = todo bien)")
+    ap.add_argument("--info-out", default=None,
+                    help="fichero donde escribir, en UNA línea, los avisos informativos (Healthchecks /log, sin correo; vacío = ninguno)")
     a = ap.parse_args(argv)
 
     try:
@@ -704,6 +755,12 @@ def main(argv=None):
                 f.write(" | ".join(_line(w) for w in alerts)[:900])
         except OSError as e:
             print("::warning::no se pudo escribir %s (%s)" % (_line(a.alerts_out), _line(type(e).__name__)))
+    if a.info_out:
+        try:
+            with open(a.info_out, "w", encoding="utf-8") as f:
+                f.write(" | ".join(_line(w) for w in warnings if isinstance(w, Info))[:900])
+        except OSError as e:
+            print("::warning::no se pudo escribir %s (%s)" % (_line(a.info_out), _line(type(e).__name__)))
     for e in errors:
         print("::error::" + _line(e))
     if errors:

@@ -1,0 +1,6 @@
+### rojo: versión commiteada (HEAD) del test, tras test_fund_probe_core en el mismo proceso
+1 failed, 66 passed, 22 errors in 0.72s
+### verde: fixture que fija el estado conocido y lo devuelve
+67 passed in 0.53s
+### control negativo: sigue cazando que fetch_market_data deje hide_exceptions cambiado (finally quitado)
+1 failed, 66 passed, 20 errors in 0.60s

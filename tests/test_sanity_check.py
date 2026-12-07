@@ -359,8 +359,9 @@ def _feed_with_profiles(n=10, table=10, **fields):
     for x in d["stocks"][:n]:
         x.update({"market_cap": 1e11, "enterprise_value": 1.1e11, "pe_forward": 18.0, "profile_as_of": TODAY.isoformat()})
         x.update(fields)
+    # D-03: los recuentos de perfiles frescos/reutilizados son parte de health.profiles; aquí las n acciones con perfil son las frescas.
     d["health"] = {"stale_symbols": [], "history_reused": [],
-                   "profiles": {"stocks": 31, "with_data": n, "valuation_table": table, "oldest_days": 0, "older_than_7d": 0}}
+                   "profiles": {"stocks": n, "with_data": n, "fresh": n, "reused": 0, "valuation_table": table, "oldest_days": 0, "older_than_7d": 0}}
     return d, m
 
 
@@ -371,6 +372,8 @@ def test_aviso_si_la_tabla_de_valoracion_cubre_pocas_acciones():
     d, m = _feed_with_profiles(n=10, table=2)
     errs, warns = run(d, m, None)
     assert errs == [] and any("tabla de valoración" in w and "2 de 10" in w for w in warns)
+    # REQUISITO CAMBIADO (D-03): con perfiles frescos y sin run anterior malo es informativo (Info -> /log), no correo (Alert)
+    assert not any("tabla de valoración" in w for w in _alerts(warns))
     # sin el campo (feed antiguo) o con basura no se avisa ni se rompe
     d, m = _feed_with_profiles(n=10, table=2)
     del d["health"]["profiles"]["valuation_table"]
@@ -416,8 +419,10 @@ def test_precio_antiguo_persistente_o_masivo_es_alerta():
 
 
 def test_yahoo_info_y_tabla_degradados_son_alerta():
+    # REQUISITO CAMBIADO (D-03): la tabla baja solo es Alert (correo) en el 2.º run seguido (o si faltan perfiles frescos); en el 1.º es Info.
     d, m = _feed_with_profiles(n=10, table=2)
-    errs, warns = run(d, m, None)
+    prev, _ = _feed_with_profiles(n=10, table=0)
+    errs, warns = run(d, m, prev)
     assert errs == [] and any("tabla de valoración" in w for w in _alerts(warns))
     d, m = _feed_with_profiles(n=3, table=3)
     d["stocks"][0].update({"market_cap": 6.7e11, "enterprise_value": 3.8e13})
@@ -442,11 +447,14 @@ def test_main_escribe_alerts_out_en_una_linea(tmp_path, capsys, monkeypatch):
     write("d.json", d); write("m.json", m)
     m["data_bytes"] = (tmp_path / "d.json").stat().st_size
     write("m.json", m)
-    rc = sc.main(["--data", str(tmp_path / "d.json"), "--meta", str(tmp_path / "m.json"), "--alerts-out", str(out)])
+    info = tmp_path / "info.txt"
+    rc = sc.main(["--data", str(tmp_path / "d.json"), "--meta", str(tmp_path / "m.json"), "--alerts-out", str(out), "--info-out", str(info)])
     txt = out.read_text()
     assert "\n" not in txt and len(txt) <= 900
     assert rc == 0, capsys.readouterr().out
-    assert "tabla de valoración" in txt and "precio antiguo" in txt
+    # REQUISITO CAMBIADO (D-03): la tabla baja de un solo run (perfiles frescos) va al fichero informativo, no al de alertas
+    assert "precio antiguo" in txt and "tabla de valoración" not in txt
+    assert "tabla de valoración" in info.read_text() and "\n" not in info.read_text()
 
 
 def test_fx_usd_forma_capitalizacion_sin_usd_y_tipos_reutilizados():

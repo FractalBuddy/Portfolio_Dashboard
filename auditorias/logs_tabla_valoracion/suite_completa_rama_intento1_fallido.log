@@ -1,0 +1,591 @@
+$ git rev-parse HEAD
+2dff76965b5e085c4060e4e40ba19bc8843d07a0
+$ python --version
+Python 3.13.18
+$ python -c 'import yfinance; print(yfinance.__version__)'
+1.7.0
+$ python -m py_compile scripts/*.py tests/*.py
+exit=0
+$ ruff check --select F scripts tests
+All checks passed!
+exit=0
+$ time python -m pytest -q -p no:cacheprovider
+........................................................................ [  2%]
+........................................................................ [  5%]
+........................................................................ [  8%]
+........................................................................ [ 11%]
+........................................................................ [ 14%]
+........................................................................ [ 17%]
+........................................................................ [ 20%]
+........................................................................ [ 23%]
+........................................................................ [ 25%]
+........................................................................ [ 28%]
+........................................................................ [ 31%]
+........................................................................ [ 34%]
+........................................................................ [ 37%]
+........................................................................ [ 40%]
+........................................................................ [ 43%]
+........................................................................ [ 46%]
+........................................................................ [ 48%]
+........................................................................ [ 51%]
+........................................................................ [ 54%]
+........................................................................ [ 57%]
+........................................................................ [ 60%]
+........................................................................ [ 63%]
+........................................................................ [ 66%]
+........................................................................ [ 69%]
+........................................................................ [ 71%]
+........................................................E.E.E.E.E.E.E.E. [ 74%]
+EFE.E.E.E.E.E.E.E.E.E.E.E.E............................................. [ 76%]
+........................................................................ [ 79%]
+........................................................................ [ 82%]
+........................................................................ [ 85%]
+........................................................................ [ 88%]
+........................................................................ [ 91%]
+........................................................................ [ 94%]
+........................................................................ [ 96%]
+........................................................................ [ 99%]
+....                                                                     [100%]
+==================================== ERRORS ====================================
+_ ERROR at teardown of test_P1_una_linea_por_simbolo_con_el_motivo[vacio_200-vac\xeda] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bdd89550>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+_ ERROR at teardown of test_P1_una_linea_por_simbolo_con_el_motivo[crumb_401_json-vac\xeda] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46be34af90>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+_ ERROR at teardown of test_P1_una_linea_por_simbolo_con_el_motivo[sin_marketcap_200-sin Market Cap] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bdd3ed60>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+_ ERROR at teardown of test_P1_una_linea_por_simbolo_con_el_motivo[sin_nucleo_200-sin medida n\xfacleo] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bdd3d940>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+_ ERROR at teardown of test_P1_una_linea_por_simbolo_con_el_motivo[html_200-excepci\xf3n:JSONDecodeError] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bdd3d010>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+_ ERROR at teardown of test_P1_una_linea_por_simbolo_con_el_motivo[timeout-excepci\xf3n:TimeoutError] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bdd3cc90>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+_ ERROR at teardown of test_P1_una_linea_por_simbolo_con_el_motivo[429-excepci\xf3n:YFRateLimitError] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bdd3f7e0>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+____________ ERROR at teardown of test_P1_motivos_son_clase_cerrada ____________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bdd3c600>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+__________ ERROR at teardown of test_P1_tabla_buena_no_imprime_motivo __________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46be4a3c40>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+____ ERROR at teardown of test_P1_hide_exceptions_se_restaura_aunque_falle _____
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46be34af90>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+----------------------------- Captured stderr call -----------------------------
+  tabla de valoración (diagnóstico, 1 por run, SYN): sin respuesta (excepción:TimeoutError)
+  ! tabla de valoración SYN: excepción:TimeoutError / excepción:TimeoutError: se usan las cifras de info
+_ ERROR at teardown of test_P1_diagnostico_una_vez_por_run_sin_valores_ni_peticion_extra _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bdeb6510>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+______ ERROR at teardown of test_P1_diagnostico_de_un_401_con_cuerpo_json ______
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bdeb69e0>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+______ ERROR at teardown of test_P1_diagnostico_si_la_primera_tabla_lanza ______
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bdeb6040>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+___ ERROR at teardown of test_P1_diagnostico_con_cuerpo_no_json_lee_la_cache ___
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bdeb59b0>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+_________________ ERROR at teardown of test_P1_resumen_de_run __________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bda58e50>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+_ ERROR at teardown of test_P2_el_reintento_hace_una_peticion_real_y_recupera_la_tabla _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bda59630>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+_ ERROR at teardown of test_P2_tabla_vacia_persistente_son_exactamente_dos_peticiones _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bdd89a90>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+____________ ERROR at teardown of test_P2_tabla_buena_no_reintenta _____________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bdd3cc90>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+----------------------------- Captured stderr call -----------------------------
+  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 9 elementos; caché: sí
+  ~ SYN: capitalización de info (2,318,000,000,000) != tabla de valoración (2,010,000,000,000): se usa la tabla
+_ ERROR at teardown of test_P2_un_429_de_la_tabla_se_cuenta_y_no_se_reintenta_al_segundo _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bddf8600>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+_ ERROR at teardown of test_P2_otras_excepciones_si_se_reintentan_y_no_cuentan_como_429 _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bda5bbd0>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+----------------------------- Captured stderr call -----------------------------
+  tabla de valoración (diagnóstico, 1 por run, SYN): sin respuesta (excepción:TimeoutError)
+  ~ SYN: capitalización de info (2,318,000,000,000) != tabla de valoración (2,010,000,000,000): se usa la tabla
+  ~ SYN: capitalización de info (2,318,000,000,000) != tabla de valoración (2,010,000,000,000): se usa la tabla
+_ ERROR at teardown of test_P2_los_429_de_la_tabla_llevan_al_abandono_de_yahoo _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bda59a20>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+----------------------------- Captured stdout call -----------------------------
+  profiles: 10 fresh, 0 reused from the previous feed, 0 without data
+  valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): 0 of 10 fresh profiles  <-- the rest use Ticker.info figures, which can be wrong for ADRs
+  tabla: 0/10 (vacías 10, sin cap 0, sin núcleo 0, excepciones 0)
+  profile coverage (of 10 stocks): sector 10, industry 0, employees 0, market_cap 10, enterprise_value 10, pe_trailing 10, pe_forward 10, ev_ebitda 10, profit_margin 0, operating_margin 0, beta 10, insiders_pct 0, dividend_yield 10, dividend_rate 0, dividend_5y_avg 0, ebitda 0, quarterly_earnings_growth 0, total_cash 0, total_debt 0, peg 0, ps 0, pb 0, ev_revenue 0, gross_margin 0, revenue_growth 0, roe 0, free_cashflow 0, target_mean 0, analyst_count 0, recommendation_mean 0
+----------------------------- Captured stderr call -----------------------------
+  ! tabla de valoración S00: vacía / vacía: se usan las cifras de info
+  ! tabla de valoración S01: vacía / vacía: se usan las cifras de info
+  ! tabla de valoración S02: vacía / vacía: se usan las cifras de info
+  ! tabla de valoración S03: vacía / vacía: se usan las cifras de info
+  ! tabla de valoración S04: vacía / vacía: se usan las cifras de info
+  ! tabla de valoración S05: vacía / vacía: se usan las cifras de info
+  ! tabla de valoración S06: vacía / vacía: se usan las cifras de info
+  ! tabla de valoración S07: vacía / vacía: se usan las cifras de info
+  ! tabla de valoración S08: vacía / vacía: se usan las cifras de info
+  ! tabla de valoración S09: vacía / vacía: se usan las cifras de info
+_ ERROR at teardown of test_P2_el_reintento_no_deja_hide_exceptions_cambiado_ni_rompe_sin_yfdata _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46bda58e50>
+
+    @pytest.fixture(autouse=True)
+    def _limpio(monkeypatch):
+        monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(fm, "_YF_429_CONSECUTIVE", 0)
+        monkeypatch.setattr(fm, "_YF_429_TOTAL", 0)
+        monkeypatch.setattr(fm, "_YF_ABANDONED", False)
+        monkeypatch.setattr(fm, "_VAL_DIAG_DONE", False, raising=False)
+        yield
+        YfData.cache_get.cache_clear()
+>       assert yf.config.debug.hide_exceptions is True      # nunca se queda cambiada la configuración global de yfinance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:25: AssertionError
+=================================== FAILURES ===================================
+_______________ test_P1_hide_exceptions_se_restaura_aunque_falle _______________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f46be34af90>
+
+    def test_P1_hide_exceptions_se_restaura_aunque_falle(monkeypatch):
+        F.instalar(monkeypatch, fm, ["timeout"], INFO)
+        fm.fetch_stock_profile("SYN")
+>       assert yf.config.debug.hide_exceptions is True
+E       assert False is True
+E        +  where False = {\n    "hide_exceptions": false,\n    "logging": false\n}.hide_exceptions
+E        +    where {\n    "hide_exceptions": false,\n    "logging": false\n} = {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n}.debug
+E        +      where {\n    "network": {\n        "proxy": null,\n        "retries": 0\n    },\n    "debug": {\n        "hide_exceptions": false,\n        "logging": false\n    },\n    "locale": {\n        "lang": "en-US",\n        "region": "US"\n    }\n} = yf.config
+
+tests/test_tabla_valoracion_D01.py:74: AssertionError
+----------------------------- Captured stderr call -----------------------------
+  tabla de valoración (diagnóstico, 1 por run, SYN): sin respuesta (excepción:TimeoutError)
+  ! tabla de valoración SYN: excepción:TimeoutError / excepción:TimeoutError: se usan las cifras de info
+=============================== warnings summary ===============================
+tests/test_backend_fixes2.py::test_BE14_source_y_published_tambien_son_texto_plano
+  /tmp/claude-0/s/806041834103/scratchpad/venv/lib/python3.13/site-packages/feedparser/util.py:80: DeprecationWarning: To avoid breaking existing software while fixing issue 310, a temporary mapping has been created from `updated` to `published` if `updated` doesn't exist. This fallback will be removed in a future version of feedparser.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_hide_exceptions_se_restaura_aunque_falle
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[vacio_200-vac\xeda]
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[crumb_401_json-vac\xeda]
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[sin_marketcap_200-sin Market Cap]
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[sin_nucleo_200-sin medida n\xfacleo]
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[html_200-excepci\xf3n:JSONDecodeError]
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[timeout-excepci\xf3n:TimeoutError]
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[429-excepci\xf3n:YFRateLimitError]
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_motivos_son_clase_cerrada
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_tabla_buena_no_imprime_motivo
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_hide_exceptions_se_restaura_aunque_falle
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_una_vez_por_run_sin_valores_ni_peticion_extra
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_de_un_401_con_cuerpo_json
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_si_la_primera_tabla_lanza
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_con_cuerpo_no_json_lee_la_cache
+ERROR tests/test_tabla_valoracion_D01.py::test_P1_resumen_de_run - assert Fal...
+ERROR tests/test_tabla_valoracion_D01.py::test_P2_el_reintento_hace_una_peticion_real_y_recupera_la_tabla
+ERROR tests/test_tabla_valoracion_D01.py::test_P2_tabla_vacia_persistente_son_exactamente_dos_peticiones
+ERROR tests/test_tabla_valoracion_D01.py::test_P2_tabla_buena_no_reintenta - ...
+ERROR tests/test_tabla_valoracion_D01.py::test_P2_un_429_de_la_tabla_se_cuenta_y_no_se_reintenta_al_segundo
+ERROR tests/test_tabla_valoracion_D01.py::test_P2_otras_excepciones_si_se_reintentan_y_no_cuentan_como_429
+ERROR tests/test_tabla_valoracion_D01.py::test_P2_los_429_de_la_tabla_llevan_al_abandono_de_yahoo
+ERROR tests/test_tabla_valoracion_D01.py::test_P2_el_reintento_no_deja_hide_exceptions_cambiado_ni_rompe_sin_yfdata
+1 failed, 2501 passed, 1 warning, 22 errors in 254.46s (0:04:14)
+
+real	4m15.026s
+user	3m39.943s
+sys	0m12.302s
+exit=1
