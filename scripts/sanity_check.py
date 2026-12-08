@@ -242,7 +242,8 @@ _DICT_SCHEMA = {   # secciones de un solo objeto: ruta -> claves permitidas
     "staking": frozenset({"eth_lido"}),
     "staking.eth_lido": frozenset({"apr", "apr_sma7", "as_of", "source"}) | _STALE,
     "health": frozenset({"stale_symbols", "history_reused", "profiles", "fx_stale", "budget_exhausted"}),
-    "health.profiles": frozenset({"stocks", "with_data", "fresh", "reused", "valuation_table", "oldest_days", "older_than_7d"}),
+    "health.profiles": frozenset({"stocks", "with_data", "fresh", "reused", "valuation_table", "valuation_table_nocap",
+                                    "oldest_days", "older_than_7d"}),
 }
 _SYMBOL_RE = re.compile(r"^[A-Za-z0-9.^=\-]{1,15}$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -392,10 +393,18 @@ def _valuation_table_warning(d, prev):
             return "health.profiles sin recuentos de perfiles frescos/reutilizados válidos: no se juzga la tabla de valoración"
         return None
     stocks, fresh, reused, table = counts
+    # D-01c: `valuation_table` cuenta también las tablas sin capitalización (cifras de la tabla + cap de info: SÍ se usan). El desglose
+    # `valuation_table_nocap` es opcional (feeds anteriores no lo traen); si está y no es un entero entre 0 y `valuation_table`, el
+    # recuento no es fiable y no se juzga.
+    nocap = hp.get("valuation_table_nocap", 0) if "valuation_table_nocap" in hp else 0
+    if not (isinstance(nocap, int) and not isinstance(nocap, bool) and 0 <= nocap <= table):
+        return "health.profiles.valuation_table_nocap no válido: no se juzga la tabla de valoración"
     if stocks < 5:
         return None
     measured = ("tabla de valoración en %d de %d acciones (perfiles: %d frescos, %d reutilizados del feed anterior, %d sin datos)"
                 % (table, stocks, fresh, reused, max(0, stocks - fresh - reused)))
+    if nocap:
+        measured += "; %d de ellas sin cap en la tabla (cap de info)" % nocap
     if fresh < VALUATION_TABLE_MIN_FRACTION * stocks:
         return Alert("faltan perfiles frescos de Yahoo (info): " + measured)
     if not _table_low(stocks, fresh, table):

@@ -1,0 +1,6 @@
+$ python -m pytest -q -p no:cacheprovider tests/test_tabla_sin_marketcap.py -k P3   # con P1 y P2 hechos
+FAILED tests/test_tabla_sin_marketcap.py::test_P3_reintento_solo_si_excepcion_o_vacia[sin_cap_ps_pb_200-1-sin Market Cap:]
+FAILED tests/test_tabla_sin_marketcap.py::test_P3_reintento_solo_si_excepcion_o_vacia[sin_nucleo_200-1-sin medida n\xfacleo:]
+FAILED tests/test_tabla_sin_marketcap.py::test_P3_sin_cap_valida_pero_info_sin_cap_no_reintenta
+FAILED tests/test_tabla_sin_marketcap.py::test_P3_30_acciones_sin_cap_ni_nucleo_son_30_peticiones_no_60
+4 failed, 6 passed, 21 deselected in 0.67s

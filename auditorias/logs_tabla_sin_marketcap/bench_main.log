@@ -1,0 +1,30 @@
+### main (origin/main 6d61e4a) con el banco y los fakes de esta rama copiados encima
+$ python tests/bench_tabla_valoracion.py
+escenario              peticiones_tabla  _valuation  429_contados  espera_s  stderr
+ok_200                 1                 True        0             0.26      ["  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 9 elementos; caché: sí", '  ~ SYN: capitalización de info (2,318,000,000,000) != tabla de valoración (2,010,000,000,000): se usa la tabla']
+vacio_200              2                 False       0             1.23      ["  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 0 elementos; caché: sí", '  ! tabla de valoración SYN: vacía / vacía: se usan las cifras de info']
+sin_marketcap_200      2                 False       0             1.49      ["  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 8 elementos; caché: sí", '  ! tabla de valoración SYN: sin Market Cap / sin Market Cap: se usan las cifras de info']
+sin_nucleo_200         2                 False       0             1.87      ["  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 3 elementos; caché: sí", '  ! tabla de valoración SYN: sin medida núcleo / sin medida núcleo: se usan las cifras de info', '  ~ SYN: capitalización de info (2,318,000,000,000) != tabla de valoración (2,010,000,000,000): se usa la tabla']
+crumb_401_json         2                 False       0             2.2       ["  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 401; claves ['finance']; finance: claves ['error', 'result'], result: NoneType; caché: sí", '  ! tabla de valoración SYN: vacía / vacía: se usan las cifras de info']
+html_200               2                 False       0             2.19      ['  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; cuerpo no JSON; caché: sí', '  ! tabla de valoración SYN: excepción:JSONDecodeError / excepción:JSONDecodeError: se usan las cifras de info']
+429                    1                 False       1             0.48      ['  tabla de valoración (diagnóstico, 1 por run, SYN): sin respuesta (excepción:YFRateLimitError)', '  ! tabla de valoración SYN: excepción:YFRateLimitError: se usan las cifras de info']
+timeout                2                 False       0             1.86      ['  tabla de valoración (diagnóstico, 1 por run, SYN): sin respuesta (excepción:TimeoutError)', '  ! tabla de valoración SYN: excepción:TimeoutError / excepción:TimeoutError: se usan las cifras de info']
+sin_cap_9_series_200   2                 False       0             2.16      ["  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 9 elementos; caché: sí", '  ! tabla de valoración SYN: sin Market Cap / sin Market Cap: se usan las cifras de info']
+sin_cap_ps_pb_200      2                 False       0             1.95      ["  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 3 elementos; caché: sí", '  ! tabla de valoración SYN: sin Market Cap / sin Market Cap: se usan las cifras de info']
+vacio_200 -> ok_200    2                 True        0             2.09      ["  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 0 elementos; caché: sí", '  ~ SYN: capitalización de info (2,318,000,000,000) != tabla de valoración (2,010,000,000,000): se usa la tabla']
+
+30 acciones, tabla OK: peticiones a Yahoo (contador del feed) 60, peticiones reales a la tabla 30, espera virtual 27.2 s, 429 contados 0, Yahoo abandonado False
+    valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): 30 of 30 fresh profiles
+    tabla: 30/30 (vacías 0, sin cap 0, sin núcleo 0, excepciones 0)
+30 acciones, tabla sin cap: peticiones a Yahoo (contador del feed) 90, peticiones reales a la tabla 60, espera virtual 71.8 s, 429 contados 0, Yahoo abandonado False
+    valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): 0 of 30 fresh profiles  <-- the rest use Ticker.info figures, which can be wrong for ADRs
+    tabla: 0/30 (vacías 0, sin cap 30, sin núcleo 0, excepciones 0)
+30 acciones, tabla sin cap ni núcleo: peticiones a Yahoo (contador del feed) 90, peticiones reales a la tabla 60, espera virtual 69.4 s, 429 contados 0, Yahoo abandonado False
+    valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): 0 of 30 fresh profiles  <-- the rest use Ticker.info figures, which can be wrong for ADRs
+    tabla: 0/30 (vacías 0, sin cap 30, sin núcleo 0, excepciones 0)
+30 acciones, tabla vacía: peticiones a Yahoo (contador del feed) 90, peticiones reales a la tabla 60, espera virtual 71.5 s, 429 contados 0, Yahoo abandonado False
+    valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): 0 of 30 fresh profiles  <-- the rest use Ticker.info figures, which can be wrong for ADRs
+    tabla: 0/30 (vacías 30, sin cap 0, sin núcleo 0, excepciones 0)
+30 acciones, 429 en la tabla: peticiones a Yahoo (contador del feed) 12, peticiones reales a la tabla 6, espera virtual 5.5 s, 429 contados 6, Yahoo abandonado True
+    valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): 0 of 6 fresh profiles  <-- the rest use Ticker.info figures, which can be wrong for ADRs
+    tabla: 0/30 (vacías 0, sin cap 0, sin núcleo 0, excepciones 6)

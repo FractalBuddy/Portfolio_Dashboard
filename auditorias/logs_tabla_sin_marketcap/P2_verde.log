@@ -1,0 +1,4 @@
+$ python -m pytest -q -p no:cacheprovider tests/test_tabla_sin_marketcap.py tests/test_tabla_valoracion_D03.py tests/test_tabla_valoracion_D01.py tests/test_fetch_market_data.py tests/test_sanity_check.py tests/test_extra_D.py tests/test_workflows.py
+614 passed in 54.89s
+All checks passed!
+barrido: 13 ficheros revisados, 0 con coincidencias
