@@ -244,6 +244,28 @@ saldría «fuera» en la comparación: el control negativo demuestra que la sond
 **S1 (supuesto de GitHub, no verificado)** — De memoria, `workflow_dispatch` solo funciona si el fichero del workflow existe en la rama
 por defecto; un workflow que solo existe en una rama puede no aparecer en «Run workflow» ni aceptar `gh workflow run --ref`. No pude leer
 la documentación (docs.github.com no resuelve desde este entorno). Ver la sección 6 para cómo actuar si pasa.
+**Evidencia tras empujar la rama** (solo lectura, sin lanzar nada):
+
+```
+$ gh api "repos/FractalBuddy/portfolio_dashboard/actions/workflows?per_page=100" --jq '.workflows[] | "\(.path) \(.state)"'
+.github/workflows/ci.yml active
+.github/workflows/fund-lag.yml active
+.github/workflows/fund-probe.yml active
+.github/workflows/keepalive.yml active
+.github/workflows/nav-probe.yml active
+.github/workflows/personal-full.yml active
+.github/workflows/personal-nav.yml active
+.github/workflows/publish-feed-v2.yml active
+.github/workflows/supabase-keepalive.yml active
+.github/workflows/symbol-probe.yml active
+.github/workflows/update-data.yml active
+dynamic/dependabot/dependabot-updates active
+dynamic/dependabot/update-graph active
+```
+
+`valuation-probe.yml` NO está registrado. Eso apoya S1: tal como está, lo más probable es que «Run workflow» no lo muestre y que
+`gh workflow run --ref` responda 404. **El requisito «ejecutable desde la rama sin fusionar» NO está demostrado** y probablemente no se cumple
+solo con `workflow_dispatch`. No he lanzado nada para comprobarlo (sería ya el run real).
 
 ## 6. Cómo lanzarlo (Alex) y qué queda pendiente
 
@@ -254,7 +276,7 @@ la documentación (docs.github.com no resuelve desde este entorno). Ver la secci
    gh workflow run valuation-probe.yml --ref claude/fervent-mayer-3u96vu
    ```
 
-2. Si GitHub no lo muestra o responde 404 (supuesto S1), hay dos salidas y las decide Alex: (a) fusionar solo este PR (no toca el feed) y
+2. Si GitHub no lo muestra o responde 404 (lo esperable, ver S1 y la evidencia de la sección 5), hay dos salidas y las decide Alex: (a) fusionar solo este PR (no toca el feed) y
    lanzarlo desde `main`; (b) que añada yo un disparador temporal (`pull_request` con filtro de rutas a la sonda) para que corra al abrir el
    PR, sin fusionar. Recomiendo (a): es un fichero de diagnóstico aislado y el resto de sondas ya viven en `main`.
 3. Pegar el log del paso «Run valuation probe» en el chat. Con él: H1 (línea `info:`), H2 (líneas de variantes), H3 (módulos crudos) y H4
