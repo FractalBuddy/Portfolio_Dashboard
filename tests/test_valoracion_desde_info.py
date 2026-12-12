@@ -334,3 +334,25 @@ def test_P3_sanity_check_recuentos_validos_o_ausentes_no_cambian_el_veredicto():
     assert sc._valuation_table_warning(_health(), None) is None             # feed anterior sin los recuentos: como antes
     low = sc._valuation_table_warning(_health(table=3, valuation_from_info=28, valuation_currency_mismatch=2), None)
     assert isinstance(low, sc.Info) and "valoración desde info en 28" in str(low) and "2 ADR" in str(low)
+
+
+# ============================================================ Lo que NO cambia, también por el camino de info
+@pytest.mark.parametrize("esc, peticiones", [("vacio_200", 2), ("timeout", 2), ("html_200", 2), ("429", 1),
+                                             ("aapl_tabla_200", 1), ("sin_cap_ps_pb_200", 1), ("sin_nucleo_200", 1), ("ok_200", 1)])
+def test_NC_reintento_de_la_tabla_solo_en_vacia_o_excepcion(monkeypatch, esc, peticiones):
+    p, mundo = _perfil(monkeypatch, esc, F.INFO_AAPL)
+    assert mundo.peticiones_tabla == peticiones, (esc, mundo.peticiones_tabla)
+    assert p["pe_trailing"] == 37.71 and p["_valuation_source"] == "info"     # pase lo que pase con la tabla, lo de info se publica
+
+
+def test_NC_tabla_vacia_y_luego_buena_rellena_huecos(monkeypatch):
+    p, mundo = _perfil(monkeypatch, ["vacio_200", "aapl_tabla_200"], F.INFO_AAPL)
+    assert mundo.peticiones_tabla == 2 and p["ev_revenue"] == 13.30 and p["ev_ebitda"] == 29.15
+
+
+def test_NC_las_lineas_nuevas_no_imprimen_cifras_absolutas(monkeypatch, capsys):
+    _, out, err = _correr(monkeypatch, capsys)
+    assert any("valoración" in ln for ln in (out + err).splitlines())          # control: hay líneas que mirar
+    for ln in (out + err).splitlines():
+        if "valoración" in ln:
+            assert not re.search(r"\d{7,}", ln.replace(",", "")), ln             # ni capitalizaciones ni EV en el log
