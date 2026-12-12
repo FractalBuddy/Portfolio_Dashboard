@@ -884,7 +884,8 @@ def decide_valuation(info, table):
         fuente (Yahoo las calcula con ese EV); lo descartado no se rellena desde la otra fuente. Un EV sin capitalización no se publica.
       * ADR (`currency` y `financialCurrency` presentes y distintas, sin pasar a mayúsculas: «GBp» != «GBP»): solo la capitalización
         (de `info`; de la tabla si `info` no la trae) y EV/EBITDA y EV/Revenue de la tabla (si la tabla trae un EV fuera de banda, tampoco).
-    Origen: "info" o "mismatch" (ADR)."""
+      * Falta `currency` o `financialCurrency` (C): como misma moneda, con la banda y una nota.
+    Origen: "info", "mismatch" (ADR) o "unknown_currency" (C)."""
     iv = parse_info_valuation(info)
     table = table if isinstance(table, dict) else {}
     notes = []
@@ -925,7 +926,12 @@ def decide_valuation(info, table):
     filled = [_VALUATION_SHORT[k] for k, _ in _VALUATION_LABELS if src.get(k) == "tabla" and k in out]
     if filled:
         notes.append("info no trae " + ", ".join(filled) + ": se toma de la tabla tal cual")
-    return out, "info", notes
+    if quote_cur and fin_cur:
+        return out, "info", notes
+    # C: falta una de las dos divisas: no se puede saber si es un ADR. Se trata como misma moneda (la banda EV/cap ya se ha aplicado).
+    missing = " ni ".join(k for k, v in (("currency", quote_cur), ("financialCurrency", fin_cur)) if not v)
+    notes.append(f"info sin {missing}: se trata como misma moneda (banda EV/cap activa); si es un ADR, P/E y P/B pueden mezclar monedas")
+    return out, "unknown_currency", notes
 
 
 # --- Diagnóstico de la tabla (D-01). yfinance 1.7.0 TRAGA las excepciones de la tabla (`YfConfig.debug.hide_exceptions = True` por

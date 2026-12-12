@@ -120,3 +120,100 @@ def test_P1B_peniques_no_son_libras(monkeypatch):
     info = dict(F.INFO_AAPL, currency="GBp", financialCurrency="GBP")
     p, _ = _perfil(monkeypatch, "aapl_tabla_200", info)
     assert _val(p) == {"market_cap": 4_920_000_000_000, "ev_ebitda": 28.70, "ev_revenue": 13.30}
+
+
+# ============================================================ Punto 2 (C): sin financialCurrency -> como misma moneda, banda activa y nota
+def test_P2C_sin_financial_currency_es_misma_moneda_con_nota(monkeypatch, capsys):
+    info = {k: v for k, v in F.INFO_AAPL.items() if k != "financialCurrency"}
+    p, _ = _perfil(monkeypatch, "aapl_tabla_200", info)
+    err = capsys.readouterr().err
+    assert _val(p) == {"market_cap": 4_920_000_000_000, "enterprise_value": 5_000_000_000_000, "pe_trailing": 37.71,
+                       "pe_forward": 32.03, "ev_ebitda": 29.15, "ev_revenue": 13.30}
+    assert p["_valuation_source"] == "unknown_currency"
+    assert any("valoración SYN: info sin financialCurrency" in ln for ln in err.splitlines()), err
+
+
+def test_P2C_sin_financial_currency_la_banda_sigue_activa(monkeypatch, capsys):
+    """Un ADR al que Yahoo no le pone financialCurrency: la banda es lo que impide publicar su EV absurdo (y sus razones de info)."""
+    info = {k: v for k, v in F.INFO_ASML.items() if k != "financialCurrency"}
+    p, _ = _perfil(monkeypatch, "asml_tabla_200", info)
+    v = _val(p)
+    assert "enterprise_value" not in v and v.get("ev_ebitda") != 1639.56 and v.get("ev_revenue") != 672.09
+    assert "ev_ebitda" not in v and "ev_revenue" not in v       # las de info se descartan con su EV y NO se rellenan desde la tabla
+    assert v["market_cap"] == 506_100_000_000
+    assert v["pe_trailing"] == 32.41 and v["pb"] == 1127.5      # supuesto C: sin financialCurrency no hay forma de saberlo (informe)
+    err = capsys.readouterr().err
+    assert "no es creíble" in err and "info sin financialCurrency" in err
+
+
+def test_P2C_sin_currency_de_cotizacion_tambien_es_desconocida(monkeypatch):
+    info = {k: v for k, v in F.INFO_AAPL.items() if k != "currency"}
+    p, _ = _perfil(monkeypatch, "aapl_tabla_200", info)
+    assert p["_valuation_source"] == "unknown_currency" and p["pe_trailing"] == 37.71 and "cap_currency" not in p
+
+
+def test_P2C_misma_moneda_no_lleva_nota_de_divisa(monkeypatch, capsys):
+    p, _ = _perfil(monkeypatch, "aapl_tabla_200", F.INFO_AAPL)
+    assert p["_valuation_source"] == "info" and "financialCurrency" not in capsys.readouterr().err
+
+
+# ============================================================ Punto 2 (D): info sin medidas -> la vía de la tabla, tal cual
+@pytest.mark.parametrize("tabla", ["ok_200", "sin_cap_9_series_200", "sin_cap_ev_absurdo_200", "sin_cap_ps_pb_200", "vacio_200", "timeout"])
+def test_P2D_info_solo_con_capitalizacion_sigue_la_via_de_la_tabla(monkeypatch, tabla):
+    info = {"marketCap": 2.318e12, "currency": "USD", "financialCurrency": "EUR", "sector": "Technology", "beta": 1.1}
+    p, _ = _perfil(monkeypatch, tabla, info)
+    assert p["_valuation_source"] is None
+    esperado = {"ok_200": {"market_cap": 2_010_000_000_000, "enterprise_value": 1_930_000_000_000, "pe_trailing": 33.67},
+                "sin_cap_9_series_200": {"market_cap": 2_318_000_000_000, "enterprise_value": 1_930_000_000_000, "pe_trailing": 33.67},
+                "sin_cap_ev_absurdo_200": {"market_cap": 2_318_000_000_000, "pe_trailing": 33.67},
+                }.get(tabla, {"market_cap": 2_318_000_000_000})
+    for k, val in esperado.items():
+        assert p.get(k) == val, (tabla, k, p.get(k))
+    if tabla in ("sin_cap_ps_pb_200", "vacio_200", "timeout"):
+        assert _val(p) == {"market_cap": 2_318_000_000_000}         # NO: P/S y P/B sueltos de la tabla (como en main)
+
+
+def test_P2D_info_vacio_no_hay_perfil_como_hoy(monkeypatch):
+    p, mundo = _perfil(monkeypatch, "ok_200", {})
+    assert p == {} and mundo.peticiones_tabla == 0                 # como siempre: sin info no se pide la tabla y se reutiliza el anterior
+
+
+def test_P2D_info_que_lanza_no_hay_perfil_como_hoy(monkeypatch):
+    mundo = F.instalar(monkeypatch, fm, ["ok_200"], {})
+
+    class Roto(fm.yf.Ticker):
+        @property
+        def info(self):
+            raise RuntimeError("info caído")
+    monkeypatch.setattr(fm.yf, "Ticker", Roto)
+    assert fm.fetch_stock_profile("SYN") == {} and mundo.peticiones_tabla == 0
+
+
+# ============================================================ Punto 2: control negativo de «no calcular»
+def test_P2_no_se_calcula_pe_de_precio_y_bpa(monkeypatch):
+    # info con precio y BPA pero SIN trailingPE ni forwardPE (y la tabla tampoco los trae): P/E «—», no 338,65/8,98
+    info = {k: v for k, v in F.INFO_AAPL.items() if k not in ("trailingPE", "forwardPE")}
+    info["forwardEps"] = 10.57
+    p, _ = _perfil(monkeypatch, "aapl_tabla_200", info)
+    assert "pe_trailing" not in p and "pe_forward" not in p
+    # y cuando info sí lo trae, se publica SU número aunque no coincida con precio/BPA (precio movido después; Yahoo manda)
+    info = dict(F.INFO_AAPL, currentPrice=350.00)                 # 350/8,98 = 38,98; info dice 37,71
+    p, _ = _perfil(monkeypatch, "aapl_tabla_200", info)
+    assert p["pe_trailing"] == 37.71
+
+
+def test_P2_no_se_calcula_ev_de_razon_por_ebitda_ni_razones_de_ev(monkeypatch):
+    # info con EV/EBITDA y EBITDA pero sin enterpriseValue: EV «—», no 29,15 x EBITDA
+    info = dict({k: v for k, v in F.INFO_AAPL.items() if k != "enterpriseValue"}, ebitda=171.5e9, totalRevenue=4.1e11)
+    p, _ = _perfil(monkeypatch, "aapl_tabla_200", info)
+    assert "enterprise_value" not in p
+    # info con EV y EBITDA pero sin enterpriseToEbitda, y la tabla sin EV/EBITDA: EV/EBITDA «—», no EV/EBITDA calculado
+    info = dict({k: v for k, v in F.INFO_AAPL.items() if k != "enterpriseToEbitda"}, ebitda=171.5e9)
+    p, _ = _perfil(monkeypatch, "vacio_200", info)
+    assert "ev_ebitda" not in p and p["enterprise_value"] == 5_000_000_000_000
+
+
+def test_P2_adr_no_convierte_con_fx(monkeypatch):
+    """ASML: ningún valor publicado es una conversión del de info con un tipo de cambio (ni siquiera con el FX del feed)."""
+    p, _ = _perfil(monkeypatch, "asml_tabla_200", F.INFO_ASML)
+    assert set(_val(p).values()) == {506_100_000_000, 29.13, 12.15}
