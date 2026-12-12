@@ -33,6 +33,22 @@ def _cuerpo(series, sin_puntos=()):
 _SIN_CAP = {k: v for k, v in _SERIES_OK.items() if k != "MarketCap"}
 
 
+# `info` de la sonda real del 12-12-2026 (valores EXACTOS donde la sonda los dio; lo demás, omitido o marcado como sintético).
+INFO_AAPL = {"currency": "USD", "financialCurrency": "USD", "currentPrice": 338.65, "trailingEps": 8.98, "trailingPE": 37.71,
+             "forwardPE": 32.03, "enterpriseValue": 5.00e12, "enterpriseToEbitda": 29.15, "marketCap": 4.92e12,
+             "sector": "Technology"}
+INFO_ASML = {"currency": "USD", "financialCurrency": "EUR", "currentPrice": 1313.11, "trailingEps": 40.52, "ebitda": 16.18e9,
+             "enterpriseValue": 26.53e12, "priceToBook": 1127.50, "enterpriseToEbitda": 1639.56, "enterpriseToRevenue": 672.09,
+             "trailingPE": 32.41, "marketCap": 506.10e9, "sector": "Technology"}
+# Banco: EUR/EUR, sin `enterpriseToEbitda` ni `ebitda` (sonda). Cifras SINTÉTICAS (la sonda solo dijo «coherente»).
+INFO_BANCO = {"currency": "EUR", "financialCurrency": "EUR", "currentPrice": 8.10, "trailingEps": 0.85, "trailingPE": 9.53,
+              "forwardPE": 8.70, "priceToBook": 1.21, "priceToSalesTrailing12Months": 2.05, "marketCap": 1.21e11,
+              "sector": "Financial Services"}
+# Empresa con pérdidas (SINTÉTICA): BPA negativo, sin trailingPE ni forwardPE ni enterpriseToEbitda (Yahoo no los da).
+INFO_PERDIDAS = {"currency": "USD", "financialCurrency": "USD", "currentPrice": 30.0, "trailingEps": -1.25, "ebitda": -5.0e8,
+                 "marketCap": 2.0e10, "enterpriseValue": 2.2e10, "priceToSalesTrailing12Months": 3.10, "sector": "Healthcare"}
+
+
 class Resp:
     """Lo mínimo que usan `_fetch_valuation_measures` y el diagnóstico: status_code, text, url."""
 
@@ -59,6 +75,26 @@ ESCENARIOS = {
     "sin_cap_fuera_rango_200": ("resp", 200, _cuerpo({"EnterpriseValue": 1.93e12, "PeRatio": -12.0, "ForwardPeRatio": 0.0,
                                                        "EnterprisesValueEBITDARatio": 25000.0, "PegRatio": 0.86},
                                                       sin_puntos=("MarketCap",))),
+    # --- Valoración desde info (FIXES_VALORACION_DESDE_INFO). Sonda real del 12-12-2026: la tabla `trailing` solo trae EV/Revenue y
+    # EV/EBITDA; Market Cap, EV, P/E, Forward P/E, PEG, P/S y P/B sin puntos.
+    # ASML: valores EXACTOS de la sonda (EV/Revenue 12,15; EV/EBITDA 29,13).
+    "asml_tabla_200": ("resp", 200, _cuerpo({"EnterprisesValueRevenueRatio": 12.15, "EnterprisesValueEBITDARatio": 29.13},
+                                            sin_puntos=("MarketCap", "EnterpriseValue", "PeRatio", "ForwardPeRatio", "PegRatio",
+                                                        "PsRatio", "PbRatio"))),
+    # AAPL: la sonda NO dio las cifras de la tabla de AAPL. Valores SINTÉTICOS, distintos de los de info a propósito (EV/EBITDA 28,70 frente
+    # al 29,15 de info), para ver de dónde sale cada medida publicada.
+    "aapl_tabla_200": ("resp", 200, _cuerpo({"EnterprisesValueRevenueRatio": 13.30, "EnterprisesValueEBITDARatio": 28.70},
+                                            sin_puntos=("MarketCap", "EnterpriseValue", "PeRatio", "ForwardPeRatio", "PegRatio",
+                                                        "PsRatio", "PbRatio"))),
+    # Banco (SAN.MC): la sonda midió EV/EBITDA vacío en la tabla; del resto no dio cifras. Sintético: solo P/B en la tabla.
+    "banco_tabla_200": ("resp", 200, _cuerpo({"PbRatio": 1.15},
+                                             sin_puntos=("MarketCap", "EnterpriseValue", "PeRatio", "ForwardPeRatio", "PegRatio",
+                                                         "PsRatio", "EnterprisesValueRevenueRatio",
+                                                         "EnterprisesValueEBITDARatio"))),
+    # Empresa con pérdidas (sintética): ni P/E ni EV/EBITDA en la tabla; EV/Revenue sí.
+    "perdidas_tabla_200": ("resp", 200, _cuerpo({"EnterprisesValueRevenueRatio": 3.40},
+                                                sin_puntos=("MarketCap", "EnterpriseValue", "PeRatio", "ForwardPeRatio",
+                                                            "EnterprisesValueEBITDARatio"))),
     "crumb_401_json": ("resp", 401, json.dumps({"finance": {"result": None, "error": {"code": "Unauthorized", "description": "x"}}})),
     "html_200": ("resp", 200, "<html><body>consent</body></html>"),
     "429": ("raise", yf_exceptions.YFRateLimitError),

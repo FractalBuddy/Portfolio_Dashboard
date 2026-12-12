@@ -11,6 +11,9 @@ import yf_tabla_fakes as F
 
 INFO = {"marketCap": 2318000000000, "enterpriseValue": 2200000000000, "trailingPE": 32.48, "forwardPE": 20.31,
         "enterpriseToEbitda": 12.0, "currency": "USD", "financialCurrency": "USD", "sector": "Technology", "beta": 1.24}
+# REQUISITO CAMBIADO (FIXES_VALORACION_DESDE_INFO): con medidas en `info` manda info (la capitalización publicada ya no prueba que la tabla
+# se usó). Los tests que prueban que la tabla se recupera y se usa van por la vía D: el mismo INFO sin medidas de valoración.
+INFO_D = {k: v for k, v in INFO.items() if k not in ("enterpriseValue", "trailingPE", "forwardPE", "enterpriseToEbitda")}
 
 
 @pytest.fixture(autouse=True)
@@ -70,7 +73,7 @@ def test_P1_motivos_son_clase_cerrada():
 
 
 def test_P1_tabla_buena_no_imprime_motivo(monkeypatch, capsys):
-    F.instalar(monkeypatch, fm, ["ok_200"], INFO)
+    F.instalar(monkeypatch, fm, ["ok_200"], INFO_D)   # vía D (ver INFO_D)
     p = fm.fetch_stock_profile("SYN")
     assert p["_valuation"] is True and p["market_cap"] == 2010000000000
     assert _lineas_tabla(capsys.readouterr().err) == []
@@ -159,7 +162,7 @@ def test_P1_resumen_de_run(monkeypatch, capsys):
 
 # ============================================================ Punto 2: reintento que pide de verdad (D-01b) y 429 contado
 def test_P2_el_reintento_hace_una_peticion_real_y_recupera_la_tabla(monkeypatch, capsys):
-    mundo = F.instalar(monkeypatch, fm, ["vacio_200", "ok_200"], INFO)
+    mundo = F.instalar(monkeypatch, fm, ["vacio_200", "ok_200"], INFO_D)   # vía D (ver INFO_D)
     p = fm.fetch_stock_profile("SYN")
     assert mundo.peticiones_tabla == 2                               # antes: 1 (la caché del Quote y la lru devolvían la vacía)
     assert p["_valuation"] is True and p["market_cap"] == 2010000000000

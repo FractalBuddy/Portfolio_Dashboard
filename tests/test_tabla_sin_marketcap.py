@@ -14,6 +14,10 @@ import yf_tabla_fakes as F
 # info: capitalización 2.318e12, EV 2.2e12, P/E 32.48, forward 20.31, EV/EBITDA 12.0
 INFO = {"marketCap": 2318000000000, "enterpriseValue": 2200000000000, "trailingPE": 32.48, "forwardPE": 20.31,
         "enterpriseToEbitda": 12.0, "currency": "USD", "financialCurrency": "USD", "sector": "Technology", "beta": 1.24}
+# REQUISITO CAMBIADO (FIXES_VALORACION_DESDE_INFO): la vía de la tabla (D-01/D-01c) solo decide cuando `info` no trae ninguna medida de
+# valoración salvo la capitalización (caso D). Los tests del punto 2 que prueban ESA vía usan INFO_D (el mismo INFO sin medidas); con
+# medidas en info manda info (test_valoracion_desde_info.py).
+INFO_D = {k: v for k, v in INFO.items() if k not in ("enterpriseValue", "trailingPE", "forwardPE", "enterpriseToEbitda")}
 
 
 @pytest.fixture(autouse=True)
@@ -122,9 +126,9 @@ def _lineas(err, symbol="SYN"):
     return [ln for ln in err.splitlines() if ("tabla de valoración %s:" % symbol) in ln]
 
 
-def _solo_info():
+def _solo_info(info=INFO):
     """Lo que se publica hoy sin tabla: el perfil de info, sin marcadores (referencia de «comportamiento actual»)."""
-    return fm.parse_stock_profile(dict(INFO))
+    return fm.parse_stock_profile(dict(info))
 
 
 def _publicado(p):
@@ -152,7 +156,7 @@ def test_P2_val_usable_y_merge_por_defecto_igual_que_antes():
 
 
 def test_P2_tabla_completa_manda_la_cap_de_la_tabla(monkeypatch, capsys):     # (d)
-    mundo = F.instalar(monkeypatch, fm, ["ok_200"], INFO)
+    mundo = F.instalar(monkeypatch, fm, ["ok_200"], INFO_D)   # vía D (ver INFO_D)
     p = fm.fetch_stock_profile("SYN")
     assert p["_valuation"] is True and p["_valuation_nocap"] is False
     assert p["market_cap"] == 2010000000000 and p["market_cap"] != CAP_INFO and p["enterprise_value"] == 1930000000000
@@ -162,7 +166,7 @@ def test_P2_tabla_completa_manda_la_cap_de_la_tabla(monkeypatch, capsys):     # 
 
 @pytest.mark.parametrize("esc", ["sin_cap_9_series_200", "sin_cap_ev_pe_200"])
 def test_P2_sin_cap_con_ev_y_pe_usa_la_tabla_y_la_cap_de_info(monkeypatch, capsys, esc):
-    F.instalar(monkeypatch, fm, [esc], INFO)
+    F.instalar(monkeypatch, fm, [esc], INFO_D)   # vía D (ver INFO_D)
     p = fm.fetch_stock_profile("SYN")
     err = capsys.readouterr().err
     assert p["_valuation"] is True and p["_valuation_nocap"] is True and p["_valuation_reason"] is None
@@ -181,17 +185,17 @@ def test_P2_sin_cap_con_ev_y_pe_usa_la_tabla_y_la_cap_de_info(monkeypatch, capsy
 
 
 def test_P2_sin_cap_con_solo_ps_y_pb_no_es_nucleo_sigue_siendo_info(monkeypatch, capsys):   # (e)
-    F.instalar(monkeypatch, fm, ["sin_cap_ps_pb_200"], INFO)
+    F.instalar(monkeypatch, fm, ["sin_cap_ps_pb_200"], INFO_D)   # vía D (ver INFO_D)
     p = fm.fetch_stock_profile("SYN")
     err = capsys.readouterr().err
     assert p["_valuation"] is False and p["_valuation_nocap"] is False and p["_valuation_reason"] == "sin Market Cap"
-    assert _publicado(p) == _solo_info()                                 # exactamente lo de hoy (info)
+    assert _publicado(p) == _solo_info(INFO_D)                                 # exactamente lo de hoy (info)
     assert "ps" not in p and "pb" not in p                               # NO: P/S y P/B sueltos de la tabla
     assert "tabla sin cap" not in err and "se usan las cifras de info" in err
 
 
 def test_P2_sin_cap_con_ev_absurdo_descarta_el_ev_y_conserva_el_pe(monkeypatch, capsys):   # (b)
-    F.instalar(monkeypatch, fm, ["sin_cap_ev_absurdo_200"], INFO)
+    F.instalar(monkeypatch, fm, ["sin_cap_ev_absurdo_200"], INFO_D)   # vía D (ver INFO_D)
     p = fm.fetch_stock_profile("SYN")
     err = capsys.readouterr().err
     assert p["_valuation"] is True and p["_valuation_nocap"] is True
@@ -204,7 +208,7 @@ def test_P2_sin_cap_con_ev_absurdo_descarta_el_ev_y_conserva_el_pe(monkeypatch, 
 
 
 def test_P2_sin_cap_fuera_de_rango_se_descartan_como_hoy(monkeypatch):   # (c)
-    F.instalar(monkeypatch, fm, ["sin_cap_fuera_rango_200"], INFO)
+    F.instalar(monkeypatch, fm, ["sin_cap_fuera_rango_200"], INFO_D)   # vía D (ver INFO_D)
     p = fm.fetch_stock_profile("SYN")
     assert p["_valuation"] is True and p["_valuation_nocap"] is True
     assert p["enterprise_value"] == 1930000000000 and p["peg"] == 0.86
@@ -213,11 +217,22 @@ def test_P2_sin_cap_fuera_de_rango_se_descartan_como_hoy(monkeypatch):   # (c)
 
 
 def test_P2_sin_cap_y_sin_cap_en_info_sigue_siendo_info(monkeypatch):
+    # REQUISITO CAMBIADO (FIXES_VALORACION_DESDE_INFO). Antes: `_publicado(p) == parse_stock_profile(info)`. Ahora (A): lo que trae info,
+    # tal cual (P/E 32,48, forward 20,31, EV/EBITDA 12,0); lo que info no trae y la tabla sí, de la tabla (PEG, P/S, P/B, EV/Revenue);
+    # el EV de info sin capitalización no se publica (como siempre). Sigue sin inventarse una capitalización.
     info = {k: v for k, v in INFO.items() if k != "marketCap"}
     F.instalar(monkeypatch, fm, ["sin_cap_9_series_200"], info)
     p = fm.fetch_stock_profile("SYN")
     assert p["_valuation"] is False and p["_valuation_nocap"] is False and p["_valuation_reason"] == "sin Market Cap"
-    assert _publicado(p) == fm.parse_stock_profile(info) and "pe_trailing" in p and p["pe_trailing"] == 32.48
+    assert p["pe_trailing"] == 32.48 and p["pe_forward"] == 20.31 and p["ev_ebitda"] == 12.0
+    assert p["peg"] == 0.86 and p["ps"] == 16.81 and p["pb"] == 11.6 and p["ev_revenue"] == 13.8
+    assert "market_cap" not in p and "enterprise_value" not in p and "cap_currency" not in p
+    # vía D (info sin medidas ni capitalización): la tabla sin cap no vale y se publica info tal cual, como antes
+    info_d = {k: v for k, v in INFO_D.items() if k != "marketCap"}
+    F.instalar(monkeypatch, fm, ["sin_cap_9_series_200"], info_d)
+    p = fm.fetch_stock_profile("SYN")
+    assert p["_valuation"] is False and _publicado(p) == fm.parse_stock_profile(info_d)
+    assert not any(k in p for k in ("market_cap", "enterprise_value", "pe_trailing", "ev_ebitda", "ps"))
 
 
 @pytest.mark.parametrize("esc", ["vacio_200", "timeout", "html_200"])
