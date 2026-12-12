@@ -1,0 +1,17 @@
+  tabla de valoración (diagnóstico, 1 por run, AAPL): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 9 elementos; caché: sí
+  tabla de valoración, medidas (1 por run, AAPL): con valor: Enterprise Value/EBITDA, Enterprise Value/Revenue; sin valor: Market Cap, Enterprise Value, Trailing P/E, Forward P/E, PEG Ratio (5yr expected), Price/Sales, Price/Book
+  ~ valoración AAPL: info no trae EV/Revenue: se toma de la tabla tal cual
+  ~ valoración ASML: monedas distintas (cotiza en USD, reporta en EUR): no se publican P/E, P/E forward, PEG, P/S, P/B ni EV de info; EV/EBITDA y EV/Revenue solo de la tabla
+  ! tabla de valoración BANK: sin Market Cap: se usan las cifras de info
+  ! tabla de valoración LOSS: sin Market Cap: se usan las cifras de info
+  ~ valoración LOSS: info no trae EV/Revenue: se toma de la tabla tal cual
+  ~ valoración NOFC: info no trae EV/Revenue: se toma de la tabla tal cual
+  ~ valoración NOFC: info sin financialCurrency: se trata como misma moneda (banda EV/cap activa); si es un ADR, P/E y P/B pueden mezclar monedas
+  ~ tabla de valoración ONLYCAP: tabla sin cap: EV/P-E de la tabla + cap de info
+  profiles: 6 fresh, 0 reused from the previous feed, 0 without data
+  valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): 4 of 6 fresh profiles  <-- the rest have no usable table: Ticker.info and the «valoración» line below say what is published
+  tabla: 4/6 (vacías 0, sin cap 2, sin núcleo 0, excepciones 0); 4 de ellas sin cap en la tabla (qué se publica: línea «valoración»)
+  tabla, medidas con valor: Market Cap 0/6, EV 1/6, P/E 1/6, Forward P/E 1/6, EV/EBITDA 4/6, PEG 1/6, P/S 1/6, P/B 2/6, EV/Revenue 5/6
+  valoración: 4 de 6 perfiles frescos desde info (1 de ellos sin divisa de cotización o de reporte); 1 ADR con monedas distintas (solo capitalización de info + EV/EBITDA y EV/Revenue de la tabla); 1 por la vía de la tabla (info sin medidas)
+  profile coverage (of 6 stocks): sector 6, industry 0, employees 0, market_cap 6 (info 6), enterprise_value 4 (info 4), pe_trailing 4 (info 4), pe_forward 4 (info 3), ev_ebitda 4 (info 3), profit_margin 0, operating_margin 0, beta 0, insiders_pct 0, dividend_yield 6, dividend_rate 0, dividend_5y_avg 0, ebitda 2, quarterly_earnings_growth 0, total_cash 0, total_debt 0, peg 1 (info 0), ps 3 (info 2), pb 2 (info 2), ev_revenue 5 (info 1), gross_margin 0, revenue_growth 0, roe 0, free_cashflow 0, target_mean 0, analyst_count 0, recommendation_mean 0  [valuation: published (info brought it, fresh profiles)]
+health.profiles = {'stocks': 6, 'with_data': 6, 'fresh': 6, 'reused': 0, 'valuation_table': 4, 'valuation_table_nocap': 4, 'valuation_from_info': 4, 'valuation_currency_mismatch': 1, 'valuation_currency_unknown': 1, 'oldest_days': 0, 'older_than_7d': 0}

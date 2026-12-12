@@ -1,0 +1,375 @@
+FFFFFFFFFFFFFFFFFFFFFFFF                                                 [100%]
+=================================== FAILURES ===================================
+___________________ test_P3_recuentos_y_linea_de_valoracion ____________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f344d0d2190>
+capsys = <_pytest.capture.CaptureFixture object at 0x7f343cc717f0>
+
+    def test_P3_recuentos_y_linea_de_valoracion(monkeypatch, capsys):
+        stocks, out, _ = _correr(monkeypatch, capsys)
+>       assert fm._LAST_VALUATION["from_info"] == 4 and fm._LAST_VALUATION["mismatch"] == 1 and fm._LAST_VALUATION["unknown_currency"] == 1
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'from_info'
+
+tests/test_valoracion_desde_info.py:258: KeyError
+__________ test_P3_cobertura_separa_lo_que_trae_info_de_lo_publicado ___________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f343cc3a2c0>
+capsys = <_pytest.capture.CaptureFixture object at 0x7f343cb38b90>
+
+    def test_P3_cobertura_separa_lo_que_trae_info_de_lo_publicado(monkeypatch, capsys):
+        _, out, _ = _correr(monkeypatch, capsys)
+        cov = [ln for ln in out.splitlines() if "profile coverage" in ln]
+        assert len(cov) == 1, out
+        c = cov[0]
+        # info trae P/E en AAPL, ASML, BANK, NOFC (4); se publica en AAPL, BANK, NOFC (3): el ADR no
+>       assert "pe_trailing 3 (info 4)" in c
+E       AssertionError: assert 'pe_trailing 3 (info 4)' in '  profile coverage (of 6 stocks): sector 6, industry 0, employees 0, market_cap 6, enterprise_value 4, pe_trailing 4,...nue 5, gross_margin 0, revenue_growth 0, roe 0, free_cashflow 0, target_mean 0, analyst_count 0, recommendation_mean 0'
+
+tests/test_valoracion_desde_info.py:273: AssertionError
+_____________ test_P3_health_lleva_los_recuentos_y_pasa_el_esquema _____________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f343cb22d50>
+capsys = <_pytest.capture.CaptureFixture object at 0x7f343cb38690>
+
+    def test_P3_health_lleva_los_recuentos_y_pasa_el_esquema(monkeypatch, capsys):
+        import sanity_check as sc
+        stocks, _, _ = _correr(monkeypatch, capsys)
+        h = fm.compute_health({"stocks": stocks})
+>       assert h["profiles"]["valuation_from_info"] == 4 and h["profiles"]["valuation_currency_mismatch"] == 1
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'valuation_from_info'
+
+tests/test_valoracion_desde_info.py:288: KeyError
+_____________ test_P3_sin_perfiles_frescos_los_recuentos_son_cero ______________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f344d0a3020>
+
+    def test_P3_sin_perfiles_frescos_los_recuentos_son_cero(monkeypatch):
+        monkeypatch.setattr(fm, "_LAST_VALUATION", {"table": 0, "fresh": 0, "reused": 0})       # feed/recuentos anteriores a este cambio
+        h = fm.compute_health({"stocks": []})["profiles"]
+>       assert h["valuation_from_info"] == 0 and h["valuation_currency_mismatch"] == 0 and h["valuation_currency_unknown"] == 0
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'valuation_from_info'
+
+tests/test_valoracion_desde_info.py:297: KeyError
+__ test_P3_sanity_check_rechaza_recuentos_no_validos[-1-valuation_from_info] ___
+
+k = 'valuation_from_info', bad = -1
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[-1-valuation_currency_mismatch] _
+
+k = 'valuation_currency_mismatch', bad = -1
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[-1-valuation_currency_unknown] _
+
+k = 'valuation_currency_unknown', bad = -1
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+__ test_P3_sanity_check_rechaza_recuentos_no_validos[31-valuation_from_info] ___
+
+k = 'valuation_from_info', bad = 31
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[31-valuation_currency_mismatch] _
+
+k = 'valuation_currency_mismatch', bad = 31
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[31-valuation_currency_unknown] _
+
+k = 'valuation_currency_unknown', bad = 31
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[True-valuation_from_info] __
+
+k = 'valuation_from_info', bad = True
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[True-valuation_currency_mismatch] _
+
+k = 'valuation_currency_mismatch', bad = True
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[True-valuation_currency_unknown] _
+
+k = 'valuation_currency_unknown', bad = True
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+___ test_P3_sanity_check_rechaza_recuentos_no_validos[3-valuation_from_info] ___
+
+k = 'valuation_from_info', bad = '3'
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[3-valuation_currency_mismatch] _
+
+k = 'valuation_currency_mismatch', bad = '3'
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[3-valuation_currency_unknown] _
+
+k = 'valuation_currency_unknown', bad = '3'
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+__ test_P3_sanity_check_rechaza_recuentos_no_validos[2.5-valuation_from_info] __
+
+k = 'valuation_from_info', bad = 2.5
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[2.5-valuation_currency_mismatch] _
+
+k = 'valuation_currency_mismatch', bad = 2.5
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[2.5-valuation_currency_unknown] _
+
+k = 'valuation_currency_unknown', bad = 2.5
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[None-valuation_from_info] __
+
+k = 'valuation_from_info', bad = None
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[None-valuation_currency_mismatch] _
+
+k = 'valuation_currency_mismatch', bad = None
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+_ test_P3_sanity_check_rechaza_recuentos_no_validos[None-valuation_currency_unknown] _
+
+k = 'valuation_currency_unknown', bad = None
+
+    @pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+    @pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+    def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+>       assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:312: AssertionError
+____ test_P3_sanity_check_rechaza_desde_info_mas_adr_por_encima_de_frescos _____
+
+    def test_P3_sanity_check_rechaza_desde_info_mas_adr_por_encima_de_frescos():
+        import sanity_check as sc
+        msg = sc._valuation_table_warning(_health(valuation_from_info=25, valuation_currency_mismatch=6), None)
+>       assert isinstance(msg, str) and "no válido" in msg
+E       assert (False)
+E        +  where False = isinstance(None, str)
+
+tests/test_valoracion_desde_info.py:318: AssertionError
+__ test_P3_sanity_check_recuentos_validos_o_ausentes_no_cambian_el_veredicto ___
+
+    def test_P3_sanity_check_recuentos_validos_o_ausentes_no_cambian_el_veredicto():
+        import sanity_check as sc
+        assert sc._valuation_table_warning(_health(valuation_from_info=28, valuation_currency_mismatch=2, valuation_currency_unknown=1), None) is None
+        assert sc._valuation_table_warning(_health(), None) is None             # feed anterior sin los recuentos: como antes
+        low = sc._valuation_table_warning(_health(table=3, valuation_from_info=28, valuation_currency_mismatch=2), None)
+>       assert isinstance(low, sc.Info) and "valoración desde info en 28" in str(low) and "2 ADR" in str(low)
+E       AssertionError: assert (True and 'valoración desde info en 28' in 'tabla de valoración en 3 de 30 acciones (perfiles: 30 frescos, 0 reutilizados del feed anterior, 0 sin datos); se publican las cifras frescas de info (correo si se repite en el siguiente run)')
+E        +  where True = isinstance('tabla de valoración en 3 de 30 acciones (perfiles: 30 frescos, 0 reutilizados del feed anterior, 0 sin datos); se publican las cifras frescas de info (correo si se repite en el siguiente run)', <class 'sanity_check.Info'>)
+E        +    where <class 'sanity_check.Info'> = <module 'sanity_check' from '/home/user/Portfolio_Dashboard/tests/../scripts/sanity_check.py'>.Info
+E        +  and   'tabla de valoración en 3 de 30 acciones (perfiles: 30 frescos, 0 reutilizados del feed anterior, 0 sin datos); se publican las cifras frescas de info (correo si se repite en el siguiente run)' = str('tabla de valoración en 3 de 30 acciones (perfiles: 30 frescos, 0 reutilizados del feed anterior, 0 sin datos); se publican las cifras frescas de info (correo si se repite en el siguiente run)')
+
+tests/test_valoracion_desde_info.py:328: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_valoracion_desde_info.py::test_P3_recuentos_y_linea_de_valoracion
+FAILED tests/test_valoracion_desde_info.py::test_P3_cobertura_separa_lo_que_trae_info_de_lo_publicado
+FAILED tests/test_valoracion_desde_info.py::test_P3_health_lleva_los_recuentos_y_pasa_el_esquema
+FAILED tests/test_valoracion_desde_info.py::test_P3_sin_perfiles_frescos_los_recuentos_son_cero
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[-1-valuation_from_info]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[-1-valuation_currency_mismatch]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[-1-valuation_currency_unknown]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[31-valuation_from_info]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[31-valuation_currency_mismatch]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[31-valuation_currency_unknown]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[True-valuation_from_info]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[True-valuation_currency_mismatch]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[True-valuation_currency_unknown]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[3-valuation_from_info]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[3-valuation_currency_mismatch]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[3-valuation_currency_unknown]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[2.5-valuation_from_info]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[2.5-valuation_currency_mismatch]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[2.5-valuation_currency_unknown]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[None-valuation_from_info]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[None-valuation_currency_mismatch]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[None-valuation_currency_unknown]
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_desde_info_mas_adr_por_encima_de_frescos
+FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_recuentos_validos_o_ausentes_no_cambian_el_veredicto
+24 failed, 24 deselected in 0.69s
