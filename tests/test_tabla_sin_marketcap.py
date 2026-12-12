@@ -252,8 +252,11 @@ def test_P2_recuentos_y_resumen_con_tabla_sin_cap(monkeypatch, capsys):
     # REQUISITO CAMBIADO (FIXES_VALORACION_DESDE_INFO): + de dónde sale la valoración (INFO trae medidas: los 5 desde info, misma moneda)
     assert fm._LAST_VALUATION == {"table": 3, "table_nocap": 2, "fresh": 5, "reused": 0, "from_info": 5, "mismatch": 0, "unknown_currency": 0}
     res = [ln for ln in out.splitlines() if re.search(r"^\s*tabla: \d+/\d+", ln)]
-    assert res == ["  tabla: 3/5 (vacías 1, sin cap 1, sin núcleo 0, excepciones 0); 2 de ellas sin cap en la tabla: "
-                   "EV/P-E de la tabla + cap de info"], out
+    # REQUISITO CAMBIADO (FIXES_VALORACION_DESDE_INFO): antes «…: EV/P-E de la tabla + cap de info», que con info con medidas ya no es
+    # verdad (la tabla solo rellena huecos); el recuento es el mismo y qué se publica lo dice la línea «valoración».
+    assert res == ["  tabla: 3/5 (vacías 1, sin cap 1, sin núcleo 0, excepciones 0); 2 de ellas sin cap en la tabla "
+                   "(qué se publica: línea «valoración»)"], out
+    assert not any("EV/P-E de la tabla + cap de info" in ln for ln in res)          # NO: el texto que ya no es verdad
     assert all(not any(k.startswith("_valuation") for k in s) for s in stocks)      # NO se publican los marcadores
     h = fm.compute_health({"stocks": stocks})["profiles"]
     assert h["valuation_table"] == 3 and h["valuation_table_nocap"] == 2

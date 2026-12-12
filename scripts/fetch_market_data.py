@@ -1266,7 +1266,8 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
                        "from_info": from_info, "mismatch": src_n["mismatch"], "unknown_currency": src_n["unknown_currency"]}
     print(f"  tabla: {val_ok}/{len(stocks)} (vacías {why['vacía']}, sin cap {why['sin Market Cap']}, sin núcleo {why['sin medida núcleo']}, "
           f"excepciones {why['excepción']})"
-          + (f"; {val_nocap} de ellas sin cap en la tabla: EV/P-E de la tabla + cap de info" if val_nocap else ""))
+          # FIXES_VALORACION_DESDE_INFO: «EV/P-E de la tabla + cap de info» solo es verdad en la vía D; qué se publica lo dice «valoración»
+          + (f"; {val_nocap} de ellas sin cap en la tabla (qué se publica: línea «valoración»)" if val_nocap else ""))
     print("  tabla, medidas con valor: " + ", ".join(f"{_VALUATION_SHORT[k]} {n}/{len(stocks)}" for k, n in meas.items()))
     print(f"  valoración: {from_info} de {fresh} perfiles frescos desde info ({src_n['unknown_currency']} de ellos sin divisa de cotización "
           f"o de reporte); {src_n['mismatch']} ADR con monedas distintas (solo capitalización de info + EV/EBITDA y EV/Revenue de la "
