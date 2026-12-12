@@ -749,7 +749,10 @@ def test_compute_health_resume_filas_antiguas_y_edad_de_perfiles(monkeypatch):
     assert h["stale_symbols"] == ["B", "^X"] and h["history_reused"] == ["B"]
     # REQUISITO CAMBIADO (D-03): health.profiles lleva además los recuentos de perfiles frescos y reutilizados de attach_profiles
     # REQUISITO CAMBIADO (D-01c): + valuation_table_nocap (0: _LAST_VALUATION de este test no trae table_nocap)
+    # REQUISITO CAMBIADO (FIXES_VALORACION_DESDE_INFO): + valuation_from_info / _currency_mismatch / _currency_unknown (0: este
+    # _LAST_VALUATION no los trae)
     assert h["profiles"] == {"stocks": 3, "with_data": 2, "fresh": 1, "reused": 1, "valuation_table": 0, "valuation_table_nocap": 0,
+                             "valuation_from_info": 0, "valuation_currency_mismatch": 0, "valuation_currency_unknown": 0,
                              "oldest_days": 22, "older_than_7d": 1}
     assert fm.compute_health({}, today)["profiles"]["oldest_days"] is None
     assert fm.compute_health(None, today)["stale_symbols"] == []   # nunca lanza

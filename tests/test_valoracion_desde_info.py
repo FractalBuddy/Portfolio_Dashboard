@@ -1,6 +1,8 @@
 """Valoración desde `info` (FIXES_VALORACION_DESDE_INFO). Criterio del dueño: los datos de valoración se sacan de Yahoo tal como Yahoo
 los sirve; no se calculan ni se derivan. Código REAL de yfinance 1.7.0 (Ticker, Quote y caché lru de verdad; solo la petición HTTP es
 falsa, ver yf_tabla_fakes.py). Cada test afirma también lo que NO debe pasar."""
+import re
+
 import pytest
 import yfinance as yf
 from yfinance.data import YfData
@@ -217,3 +219,118 @@ def test_P2_adr_no_convierte_con_fx(monkeypatch):
     """ASML: ningún valor publicado es una conversión del de info con un tipo de cambio (ni siquiera con el FX del feed)."""
     p, _ = _perfil(monkeypatch, "asml_tabla_200", F.INFO_ASML)
     assert set(_val(p).values()) == {506_100_000_000, 29.13, 12.15}
+
+
+# ============================================================ Punto 3 (E): diagnóstico (log, health, sanity_check)
+def _por_simbolo(monkeypatch, plan):
+    """símbolo -> (escenario de la tabla, info). El símbolo va en la URL de la tabla; info se sirve según el símbolo del Ticker."""
+    mundo = F.instalar(monkeypatch, fm, ["vacio_200"], {})
+    real = F.Mundo.get
+
+    def get(yfd, url, params=None, timeout=30):
+        if F.TABLA_URL in url:
+            mundo.tabla, mundo.peticiones_tabla = [plan[url.rsplit("/", 1)[-1]][0]], 0
+        return real(mundo, yfd, url, params, timeout)
+    monkeypatch.setattr(YfData, "get", get)
+
+    class T(fm.yf.Ticker.__mro__[1]):          # el yf.Ticker real, con info según el símbolo
+        @property
+        def info(self):
+            return dict(plan[self.ticker][1])
+    monkeypatch.setattr(fm.yf, "Ticker", T)
+
+
+PLAN = {"AAPL": ("aapl_tabla_200", F.INFO_AAPL), "ASML": ("asml_tabla_200", F.INFO_ASML), "BANK": ("banco_tabla_200", F.INFO_BANCO),
+        "LOSS": ("perdidas_tabla_200", F.INFO_PERDIDAS),
+        "NOFC": ("aapl_tabla_200", {k: v for k, v in F.INFO_AAPL.items() if k != "financialCurrency"}),
+        "ONLYCAP": ("sin_cap_9_series_200", {"marketCap": 2.318e12, "currency": "USD", "financialCurrency": "USD", "sector": "X"})}
+
+
+def _correr(monkeypatch, capsys, plan=PLAN):
+    _por_simbolo(monkeypatch, plan)
+    stocks = fm.attach_profiles([{"symbol": s} for s in plan], {})
+    cap = capsys.readouterr()
+    return stocks, cap.out, cap.err
+
+
+def test_P3_recuentos_y_linea_de_valoracion(monkeypatch, capsys):
+    stocks, out, _ = _correr(monkeypatch, capsys)
+    assert fm._LAST_VALUATION["from_info"] == 4 and fm._LAST_VALUATION["mismatch"] == 1 and fm._LAST_VALUATION["unknown_currency"] == 1
+    lin = [ln for ln in out.splitlines() if ln.startswith("  valoración: ")]
+    assert lin == ["  valoración: 4 de 6 perfiles frescos desde info (1 de ellos sin divisa de cotización o de reporte); 1 ADR con "
+                   "monedas distintas (solo capitalización de info + EV/EBITDA y EV/Revenue de la tabla); 1 por la vía de la tabla "
+                   "(info sin medidas)"], out
+    # NO: ningún marcador interno publicado
+    assert all(not any(k.startswith("_") for k in s) for s in stocks)
+
+
+def test_P3_cobertura_separa_lo_que_trae_info_de_lo_publicado(monkeypatch, capsys):
+    _, out, _ = _correr(monkeypatch, capsys)
+    cov = [ln for ln in out.splitlines() if "profile coverage" in ln]
+    assert len(cov) == 1, out
+    c = cov[0]
+    # P/E: info lo trae en AAPL, ASML, BANK, NOFC (4); se publica en AAPL, BANK, NOFC y ONLYCAP (de la tabla, vía D) (4): el ADR no
+    assert "pe_trailing 4 (info 4)" in c
+    # EV/Revenue: info solo en ASML (1); publicado (de la tabla) en AAPL, ASML, LOSS, NOFC y ONLYCAP (5). P/S: info 2, publicado 3.
+    assert "ev_revenue 5 (info 1)" in c and "ps 3 (info 2)" in c
+    # EV: info lo trae en AAPL, ASML, LOSS, NOFC (4); se publica en AAPL, LOSS, NOFC y ONLYCAP (vía de la tabla) (4)
+    assert "enterprise_value 4 (info 4)" in c
+    # EV/EBITDA: info en AAPL, ASML, NOFC (3); publicado AAPL, ASML (de la tabla), NOFC, ONLYCAP (tabla) (4)
+    assert "ev_ebitda 4 (info 3)" in c
+    assert "market_cap 6 (info 6)" in c and "pb 2 (info 2)" in c
+    # lo que no es valoración, sin «(info …)»
+    assert re.search(r"\bbeta 0(,|$)", c) and "beta 0 (info" not in c
+    assert c.startswith("  profile coverage (of 6 stocks): ") and c.endswith("[valuation: published (info brought it, fresh profiles)]")
+
+
+def test_P3_cobertura_el_hueco_de_un_adr_se_ve(monkeypatch, capsys):
+    _, out, _ = _correr(monkeypatch, capsys, {k: v for k, v in PLAN.items() if k != "ONLYCAP"})
+    c = [ln for ln in out.splitlines() if "profile coverage" in ln][0]
+    assert "pe_trailing 3 (info 4)" in c and "pb 1 (info 2)" in c and "enterprise_value 3 (info 4)" in c   # lo del ADR no se publica
+
+
+def test_P3_health_lleva_los_recuentos_y_pasa_el_esquema(monkeypatch, capsys):
+    import sanity_check as sc
+    stocks, _, _ = _correr(monkeypatch, capsys)
+    h = fm.compute_health({"stocks": stocks})
+    assert h["profiles"]["valuation_from_info"] == 4 and h["profiles"]["valuation_currency_mismatch"] == 1
+    assert h["profiles"]["valuation_currency_unknown"] == 1
+    assert sc._schema_problems({"health": h}) == []
+    assert set(h["profiles"]) <= sc._DICT_SCHEMA["health.profiles"]
+
+
+def test_P3_sin_perfiles_frescos_los_recuentos_son_cero(monkeypatch):
+    monkeypatch.setattr(fm, "_LAST_VALUATION", {"table": 0, "fresh": 0, "reused": 0})       # feed/recuentos anteriores a este cambio
+    h = fm.compute_health({"stocks": []})["profiles"]
+    assert h["valuation_from_info"] == 0 and h["valuation_currency_mismatch"] == 0 and h["valuation_currency_unknown"] == 0
+
+
+def _health(stocks=30, fresh=30, table=30, **extra):
+    p = {"stocks": stocks, "with_data": fresh, "fresh": fresh, "reused": 0, "valuation_table": table, "valuation_table_nocap": 0,
+         "oldest_days": 0, "older_than_7d": 0}
+    p.update(extra)
+    return {"health": {"profiles": p}}
+
+
+@pytest.mark.parametrize("k", ["valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown"])
+@pytest.mark.parametrize("bad", [-1, 31, True, "3", 2.5, None])
+def test_P3_sanity_check_rechaza_recuentos_no_validos(k, bad):
+    import sanity_check as sc
+    msg = sc._valuation_table_warning(_health(**{k: bad}), None)
+    assert isinstance(msg, str) and k in msg and "no válido" in msg        # aviso de log: no se juzga con un recuento roto
+
+
+def test_P3_sanity_check_rechaza_desde_info_mas_adr_por_encima_de_frescos():
+    import sanity_check as sc
+    msg = sc._valuation_table_warning(_health(valuation_from_info=25, valuation_currency_mismatch=6), None)
+    assert isinstance(msg, str) and "no válido" in msg
+    msg = sc._valuation_table_warning(_health(valuation_from_info=20, valuation_currency_unknown=21), None)
+    assert isinstance(msg, str) and "no válido" in msg                      # los de divisa desconocida son parte de los de info
+
+
+def test_P3_sanity_check_recuentos_validos_o_ausentes_no_cambian_el_veredicto():
+    import sanity_check as sc
+    assert sc._valuation_table_warning(_health(valuation_from_info=28, valuation_currency_mismatch=2, valuation_currency_unknown=1), None) is None
+    assert sc._valuation_table_warning(_health(), None) is None             # feed anterior sin los recuentos: como antes
+    low = sc._valuation_table_warning(_health(table=3, valuation_from_info=28, valuation_currency_mismatch=2), None)
+    assert isinstance(low, sc.Info) and "valoración desde info en 28" in str(low) and "2 ADR" in str(low)

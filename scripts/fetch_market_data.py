@@ -1191,7 +1191,7 @@ def _profile_warnings(symbol, new, old):
     return msgs
 
 
-_LAST_VALUATION = {"table": 0, "table_nocap": 0, "fresh": 0, "reused": 0}   # filled by attach_profiles: fresh / reused profiles and how many fresh got the table
+_LAST_VALUATION = {"table": 0, "table_nocap": 0, "fresh": 0, "reused": 0, "from_info": 0, "mismatch": 0, "unknown_currency": 0}   # filled by attach_profiles: fresh / reused profiles and how many fresh got the table
 
 
 def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_streak=5):
@@ -1203,6 +1203,8 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     global _LAST_VALUATION
     streak, fresh, kept, val_ok, val_nocap = 0, 0, 0, 0, 0
+    src_n = {"info": 0, "mismatch": 0, "unknown_currency": 0}       # FIXES_VALORACION_DESDE_INFO: de dónde sale la valoración publicada
+    info_has = {k: 0 for k, _ in _VALUATION_LABELS}                  # perfiles frescos cuyo `info` trae cada medida
     why = {r: 0 for r in VALUATION_REASONS}
     why["excepción"] = 0
     meas = {k: 0 for k, _ in _VALUATION_LABELS}   # D-01c: cuántos perfiles frescos traen cada medida en la tabla
@@ -1228,8 +1230,12 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
             for k in prof.pop("_valuation_measures", None) or ():
                 if k in meas:
                     meas[k] += 1
-            prof.pop("_valuation_source", None)
-            prof.pop("_valuation_info", None)
+            src = prof.pop("_valuation_source", None)
+            if src in src_n:
+                src_n[src] += 1
+            for k in prof.pop("_valuation_info", None) or ():
+                if k in info_has:
+                    info_has[k] += 1
             reason = prof.pop("_valuation_reason", None)
             if reason:
                 why["excepción" if reason.startswith("excepción:") else reason] += 1
@@ -1252,16 +1258,24 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
                 s["profile_as_of"] = old["profile_as_of"]
             kept += 1
     print(f"  profiles: {fresh} fresh, {kept} reused from the previous feed, {len(stocks) - fresh - kept} without data")
-    print(f"  valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): {val_ok} of {fresh} fresh profiles" + ("" if val_ok == fresh else "  <-- the rest use Ticker.info figures, which can be wrong for ADRs"))
+    print(f"  valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): {val_ok} of {fresh} fresh profiles" + ("" if val_ok == fresh else "  <-- the rest have no usable table: Ticker.info and the «valoración» line below say what is published"))
     # Per-field coverage, so the log shows at a glance whether Yahoo is returning each metric (a field that drops to 0
     # across the board means Yahoo renamed it). Missing values are normal for banks / loss-makers / foreign listings.
-    _LAST_VALUATION = {"table": val_ok, "table_nocap": val_nocap, "fresh": fresh, "reused": kept}
+    from_info = src_n["info"] + src_n["unknown_currency"]
+    _LAST_VALUATION = {"table": val_ok, "table_nocap": val_nocap, "fresh": fresh, "reused": kept,
+                       "from_info": from_info, "mismatch": src_n["mismatch"], "unknown_currency": src_n["unknown_currency"]}
     print(f"  tabla: {val_ok}/{len(stocks)} (vacías {why['vacía']}, sin cap {why['sin Market Cap']}, sin núcleo {why['sin medida núcleo']}, "
           f"excepciones {why['excepción']})"
           + (f"; {val_nocap} de ellas sin cap en la tabla: EV/P-E de la tabla + cap de info" if val_nocap else ""))
     print("  tabla, medidas con valor: " + ", ".join(f"{_VALUATION_SHORT[k]} {n}/{len(stocks)}" for k, n in meas.items()))
-    cov = ", ".join(f"{k} {sum(1 for s in stocks if k in s)}" for k in PROFILE_FIELDS if k not in ("cap_currency", "financial_currency"))
-    print(f"  profile coverage (of {len(stocks)} stocks): {cov}")
+    print(f"  valoración: {from_info} de {fresh} perfiles frescos desde info ({src_n['unknown_currency']} de ellos sin divisa de cotización "
+          f"o de reporte); {src_n['mismatch']} ADR con monedas distintas (solo capitalización de info + EV/EBITDA y EV/Revenue de la "
+          f"tabla); {fresh - from_info - src_n['mismatch']} por la vía de la tabla (info sin medidas)")
+    # Cobertura de lo PUBLICADO (tras decidir, sobre todas las acciones, frescas y reutilizadas) y, para las medidas de valoración, entre
+    # paréntesis cuántos perfiles frescos traían la medida en `info`: así un hueco entre lo que Yahoo sirve y lo publicado se ve aquí.
+    cov = ", ".join(f"{k} {sum(1 for s in stocks if k in s)}" + (f" (info {info_has[k]})" if k in info_has else "")
+                    for k in PROFILE_FIELDS if k not in ("cap_currency", "financial_currency"))
+    print(f"  profile coverage (of {len(stocks)} stocks): {cov}  [valuation: published (info brought it, fresh profiles)]")
     return stocks
 
 
@@ -2600,6 +2614,11 @@ def compute_health(data, today=None):
                      "valuation_table": int(_LAST_VALUATION.get("table", 0)),
                      # D-01c: de esas, cuántas sin capitalización en la tabla (cifras de la tabla + capitalización de info)
                      "valuation_table_nocap": int(_LAST_VALUATION.get("table_nocap", 0)),
+                     # FIXES_VALORACION_DESDE_INFO: perfiles frescos con la valoración de info (incluye los de divisa desconocida), ADR con
+                     # monedas distintas (solo cap + razones EV de la tabla) y, de los de info, los que no traían alguna de las dos divisas
+                     "valuation_from_info": int(_LAST_VALUATION.get("from_info", 0)),
+                     "valuation_currency_mismatch": int(_LAST_VALUATION.get("mismatch", 0)),
+                     "valuation_currency_unknown": int(_LAST_VALUATION.get("unknown_currency", 0)),
                      "oldest_days": max(ages) if ages else None,
                      "older_than_7d": sum(1 for a in ages if a > 7)},
     }
@@ -2684,7 +2703,9 @@ def main():
           f"perfiles: {h['profiles']['with_data']}/{h['profiles']['stocks']} con datos, el más antiguo de {h['profiles']['oldest_days']} días, "
           f"{h['profiles']['older_than_7d']} con más de 7 días; "
           f"tabla de valoración de Yahoo: {h['profiles']['valuation_table']}/{h['profiles']['with_data']} "
-          f"(sin cap en la tabla: {h['profiles']['valuation_table_nocap']})")
+          f"(sin cap en la tabla: {h['profiles']['valuation_table_nocap']}); valoración desde info: "
+          f"{h['profiles']['valuation_from_info']} (sin divisa: {h['profiles']['valuation_currency_unknown']}), ADR con monedas distintas: "
+          f"{h['profiles']['valuation_currency_mismatch']}")
     data = sanitize_for_json(data)
 
     with open("data.json", "w") as f:
