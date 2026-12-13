@@ -1,0 +1,18 @@
+M1 P/E = precio/BPA si info no lo trae: ROJO | 1 failed, 2 passed in 0.56s | FAILED tests/test_valoracion_desde_info.py::test_P1_empresa_con_perdidas_sin_pe
+M2 P/E = precio/BPA siempre: ROJO | 1 failed, 21 passed in 0.63s | FAILED tests/test_valoracion_desde_info.py::test_P2_no_se_calcula_pe_de_precio_y_bpa
+M3 EV = EV/EBITDA x EBITDA si info no trae EV: ROJO | 1 failed, 22 passed in 0.74s | FAILED tests/test_valoracion_desde_info.py::test_P2_no_se_calcula_ev_de_razon_por_ebitda_ni_razones_de_ev
+M4 EV/EBITDA = EV / EBITDA si nadie lo trae: ROJO | 1 failed, 22 passed in 0.72s | FAILED tests/test_valoracion_desde_info.py::test_P2_no_se_calcula_ev_de_razon_por_ebitda_ni_razones_de_ev
+M5 ADR tratado como misma moneda: ROJO | 1 failed, 4 passed in 0.64s | FAILED tests/test_valoracion_desde_info.py::test_P1B_asml_no_publica_lo_incoherente_de_info
+M6 ADR publica además el P/E de info: ROJO | 1 failed, 4 passed in 0.83s | FAILED tests/test_valoracion_desde_info.py::test_P1B_asml_no_publica_lo_incoherente_de_info
+M7 ADR publica además el P/E de la tabla: ROJO | 1 failed, 5 passed in 0.61s | FAILED tests/test_valoracion_desde_info.py::test_P1B_ninguna_medida_de_un_adr_sale_de_info_salvo_la_capitalizacion
+M8 divisas comparadas sin distinguir mayúsculas: ROJO | 1 failed, 8 passed in 0.63s | FAILED tests/test_valoracion_desde_info.py::test_P1B_peniques_no_son_libras
+M9 sin banda EV/cap en misma moneda: ROJO | 1 failed, 3 passed in 0.60s | FAILED tests/test_valoracion_desde_info.py::test_P1_ev_fuera_de_banda_no_se_publica_ni_sus_razones
+M10 sin relleno desde la tabla: ROJO | 1 failed in 0.59s | FAILED tests/test_valoracion_desde_info.py::test_P1_aapl_misma_moneda_publica_lo_de_info
+M11 la tabla manda sobre info (regla antigua): ROJO | 1 failed in 0.60s | FAILED tests/test_valoracion_desde_info.py::test_P1_aapl_misma_moneda_publica_lo_de_info
+M12 sin vía D (siempre decide_valuation): ROJO | 1 failed, 13 passed in 0.64s | FAILED tests/test_valoracion_desde_info.py::test_P2D_info_solo_con_capitalizacion_sigue_la_via_de_la_tabla[ok_200]
+M13 lo descartado por la banda se rellena desde la tabla: ROJO | 1 failed, 3 passed in 0.68s | FAILED tests/test_valoracion_desde_info.py::test_P1_ev_fuera_de_banda_no_se_publica_ni_sus_razones
+M14 C sin nota ni marca: ROJO | 1 failed, 9 passed in 0.62s | FAILED tests/test_valoracion_desde_info.py::test_P2C_sin_financial_currency_es_misma_moneda_con_nota
+M15 cobertura sin lo que trae info: ROJO | 1 failed, 25 passed in 0.74s | FAILED tests/test_valoracion_desde_info.py::test_P3_cobertura_separa_lo_que_trae_info_de_lo_publicado
+M16 health sin valuation_from_info: ROJO | 1 failed, 27 passed in 0.67s | FAILED tests/test_valoracion_desde_info.py::test_P3_health_lleva_los_recuentos_y_pasa_el_esquema
+M17 sanity_check sin validar los recuentos nuevos: ROJO | 1 failed, 30 passed in 0.69s | FAILED tests/test_valoracion_desde_info.py::test_P3_sanity_check_rechaza_recuentos_no_validos[-1-valuation_currency_mismatch]
+M18 schema sin las claves nuevas: ROJO | 1 failed, 27 passed in 0.64s | FAILED tests/test_valoracion_desde_info.py::test_P3_health_lleva_los_recuentos_y_pasa_el_esquema

@@ -749,7 +749,10 @@ def test_compute_health_resume_filas_antiguas_y_edad_de_perfiles(monkeypatch):
     assert h["stale_symbols"] == ["B", "^X"] and h["history_reused"] == ["B"]
     # REQUISITO CAMBIADO (D-03): health.profiles lleva además los recuentos de perfiles frescos y reutilizados de attach_profiles
     # REQUISITO CAMBIADO (D-01c): + valuation_table_nocap (0: _LAST_VALUATION de este test no trae table_nocap)
+    # REQUISITO CAMBIADO (FIXES_VALORACION_DESDE_INFO): + valuation_from_info / _currency_mismatch / _currency_unknown (0: este
+    # _LAST_VALUATION no los trae)
     assert h["profiles"] == {"stocks": 3, "with_data": 2, "fresh": 1, "reused": 1, "valuation_table": 0, "valuation_table_nocap": 0,
+                             "valuation_from_info": 0, "valuation_currency_mismatch": 0, "valuation_currency_unknown": 0,
                              "oldest_days": 22, "older_than_7d": 1}
     assert fm.compute_health({}, today)["profiles"]["oldest_days"] is None
     assert fm.compute_health(None, today)["stale_symbols"] == []   # nunca lanza
@@ -827,8 +830,11 @@ _ADR_INFO = {"marketCap": 2318000000000, "enterpriseValue": 16401145266176, "tra
 def test_fetch_stock_profile_arregla_el_ev_de_un_adr(monkeypatch, capsys):
     monkeypatch.setattr(fm.yf, "Ticker", lambda s: _FakeTicker(_ADR_INFO, _val_df()))
     p = fm.fetch_stock_profile("TSM")
-    assert p["enterprise_value"] == 1930000000000 and p["market_cap"] == 2010000000000 and p["ev_ebitda"] == 18.19
-    assert p["pe_trailing"] == 33.67 and p["pe_forward"] == 21.41 and p["_valuation"] is True
+    # REQUISITO CAMBIADO (FIXES_VALORACION_DESDE_INFO, caso B): un ADR (USD/TWD) publica la capitalización de info y EV/EBITDA y
+    # EV/Revenue de la tabla; ni EV ni P/E (ni de info, que mezcla monedas, ni de la tabla). Antes: EV, cap y P/E de la tabla.
+    assert p["ev_ebitda"] == 18.19 and p["ev_revenue"] == 13.8 and p["market_cap"] == 2318000000000 and p["_valuation"] is True
+    for k in ("enterprise_value", "pe_trailing", "pe_forward", "peg", "ps", "pb"):
+        assert k not in p, k                                                  # ni el EV de 16,4T de info ni el de la tabla
     assert p["ebitda"] == 3167467077632 and p["financial_currency"] == "TWD" and p["beta"] == 1.24   # el resto sigue viniendo de info
     assert "tabla de valoración" in capsys.readouterr().err
 
@@ -839,7 +845,8 @@ def test_fetch_stock_profile_si_la_tabla_falla_usa_info(monkeypatch, capsys):
     # test_tabla_valoracion_D01.py); para seguir probando «falla dos veces -> info» se usa un fallo que no es 429.
     monkeypatch.setattr(fm.yf, "Ticker", lambda s: _FakeTicker(_ADR_INFO, val_exc=RuntimeError("down")))
     p = fm.fetch_stock_profile("TSM")
-    assert p["market_cap"] == 2318000000000 and p["_valuation"] is False and p["pe_forward"] == 20.31   # info como respaldo
+    # REQUISITO CAMBIADO (FIXES_VALORACION_DESDE_INFO, caso B): de info solo la capitalización; antes también su P/E forward 20,31.
+    assert p["market_cap"] == 2318000000000 and p["_valuation"] is False and "pe_forward" not in p   # info como respaldo
     assert "enterprise_value" not in p                                                                      # ...pero su EV inverosímil no se publica
     # REQUISITO CAMBIADO (D-01, punto 1): antes una línea «valuation table attempt N failed» por intento; ahora UNA por símbolo con el
     # motivo de cada intento en clase cerrada. Se sigue exigiendo que se vean los dos intentos.
@@ -863,7 +870,9 @@ def test_attach_profiles_no_publica_el_marcador_y_lo_cuenta(monkeypatch, capsys)
     assert all("_valuation" not in s for s in stocks)
     out = capsys.readouterr().out
     assert "valuation table" in out and "1 of 2 fresh profiles" in out and "Ticker.info" in out
-    assert stocks[0]["enterprise_value"] == 1930000000000 and "enterprise_value" not in stocks[1] and stocks[1]["market_cap"] == 2318000000000
+    # REQUISITO CAMBIADO (FIXES_VALORACION_DESDE_INFO, caso B): el ADR ya no publica EV; que A usó la tabla se ve en su EV/EBITDA.
+    assert stocks[0]["ev_ebitda"] == 18.19 and "ev_ebitda" not in stocks[1] and stocks[1]["market_cap"] == 2318000000000
+    assert "enterprise_value" not in stocks[0] and "enterprise_value" not in stocks[1]
 
 
 # ============================================================ robustez de la tabla de valoración
@@ -890,7 +899,8 @@ def test_la_tabla_se_reintenta_una_vez(monkeypatch):
             return _val_df()
     monkeypatch.setattr(fm.yf, "Ticker", lambda s: Flaky(_ADR_INFO))
     p = fm.fetch_stock_profile("TSM")
-    assert len(calls) == 2 and p["enterprise_value"] == 1930000000000 and p["_valuation"] is True
+    # REQUISITO CAMBIADO (FIXES_VALORACION_DESDE_INFO, caso B): la tabla recuperada se ve en su EV/EBITDA (el ADR no publica EV)
+    assert len(calls) == 2 and p["ev_ebitda"] == 18.19 and p["_valuation"] is True
 
 
 def test_sin_tabla_un_ev_inverosimil_de_info_no_se_publica(monkeypatch, capsys):
@@ -898,10 +908,17 @@ def test_sin_tabla_un_ev_inverosimil_de_info_no_se_publica(monkeypatch, capsys):
     monkeypatch.setattr(fm.yf, "Ticker", lambda s: _FakeTicker(_ADR_INFO, val_exc=RuntimeError("down")))
     p = fm.fetch_stock_profile("TSM")
     assert "enterprise_value" not in p and "ev_ebitda" not in p and p["_valuation"] is False
-    assert p["market_cap"] == 2318000000000 and p["pe_forward"] == 20.31      # lo demás de info se conserva
+    # REQUISITO CAMBIADO (FIXES_VALORACION_DESDE_INFO): _ADR_INFO es un ADR (USD/TWD): de info solo la capitalización (antes también el
+    # P/E forward) y el motivo ya no es el EV inverosímil sino las monedas distintas. Lo de la banda se prueba con el mismo info en USD/USD.
+    assert p["market_cap"] == 2318000000000 and "pe_forward" not in p
+    assert "monedas distintas (cotiza en USD, reporta en TWD)" in capsys.readouterr().err
+    mismo = dict(_ADR_INFO, financialCurrency="USD")
+    monkeypatch.setattr(fm.yf, "Ticker", lambda s: _FakeTicker(mismo, val_exc=RuntimeError("down")))
+    p = fm.fetch_stock_profile("TSM")
+    assert "enterprise_value" not in p and "ev_ebitda" not in p and p["pe_forward"] == 20.31 and p["market_cap"] == 2318000000000
     assert "no es creíble" in capsys.readouterr().err
     # un EV coherente de info sí se conserva
-    ok = dict(_ADR_INFO, enterpriseValue=2200000000000, enterpriseToEbitda=12.0)
+    ok = dict(mismo, enterpriseValue=2200000000000, enterpriseToEbitda=12.0)
     monkeypatch.setattr(fm.yf, "Ticker", lambda s: _FakeTicker(ok, val_exc=RuntimeError("down")))
     assert fm.fetch_stock_profile("TSM")["enterprise_value"] == 2200000000000
 

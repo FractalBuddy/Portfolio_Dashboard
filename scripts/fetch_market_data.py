@@ -792,11 +792,12 @@ def _val_usable(val, cap=None):
 
 
 def merge_valuation(prof, val, cap_from_info=False):
-    """Valuation-table figures take precedence over `info` for the measures Yahoo shows in that table. A measure the table
-    lacks (loss-makers have no P/E) is removed so the dashboard shows "—" like Yahoo, instead of a stale `info` figure.
-    Without a usable table (val empty) the `info` profile is returned untouched.
-    `cap_from_info=True` (D-01c, tabla sin capitalización): la capitalización publicada sigue siendo la de `info` (la que ya está en
-    `prof`); todo lo demás, como siempre: lo de la tabla, y lo que la tabla no trae se quita (nunca se completa con `info`)."""
+    """Vía de la tabla (D-01/D-01c). Desde FIXES_VALORACION_DESDE_INFO SOLO se usa en el caso D: el `info` del símbolo no trae ninguna
+    medida de valoración salvo, quizá, la capitalización. Cuando `info` sí las trae, decide decide_valuation (lo de `info` tal cual,
+    huecos desde la tabla, ADR aparte) y esta función no interviene.
+    Dentro de esa vía, sin cambios: las cifras de una tabla utilizable mandan sobre `prof`; una medida que la tabla no trae se quita (el
+    dashboard muestra «—»); sin tabla utilizable (val vacío) `prof` vuelve intacto.
+    `cap_from_info=True` (D-01c, tabla sin capitalización): la capitalización publicada es la de `info` (la que ya está en `prof`)."""
     cap = prof.get("market_cap") if cap_from_info else None
     if not _val_usable(val, cap):
         return prof
@@ -833,6 +834,104 @@ def _valuation_without_cap(val, info_cap):
     if not _val_usable(out, info_cap):
         return {}, note
     return out, note
+
+
+# --- Valoración desde `info` (FIXES_VALORACION_DESDE_INFO). Sonda real del 12-12-2026: la tabla `trailing` solo trae EV/Revenue y
+# EV/EBITDA (y con semanas de retraso); `info` trae las nueve medidas, actuales y coherentes con su propio precio, salvo en los ADR
+# (cotizan en una moneda y reportan en otra: Yahoo mezcla ambas). Criterio del dueño: se publica lo que Yahoo sirve, tal cual; NUNCA se
+# calcula ni se deriva una medida (ni P/E = precio/BPA, ni EV = razón x EBITDA, ni conversiones de divisa). Lo que no es coherente: «—».
+_INFO_VALUATION_SRC = (("market_cap", "marketCap"), ("enterprise_value", "enterpriseValue"), ("pe_trailing", "trailingPE"),
+                       ("pe_forward", "forwardPE"), ("ev_ebitda", "enterpriseToEbitda"), ("peg", "pegRatio"),
+                       ("ps", "priceToSalesTrailing12Months"), ("pb", "priceToBook"), ("ev_revenue", "enterpriseToRevenue"))
+_EV_RATIOS = ("ev_ebitda", "ev_revenue")
+
+
+def parse_info_valuation(info):
+    """Las nueve medidas de valoración de `Ticker.info`, tal cual (mismos filtros que la tabla y que parse_stock_profile: capitalización
+    > 0, EV != 0, razones en (0, 10000) redondeadas a 2 decimales). Solo lectura: ninguna medida se obtiene de otras. {} si no es dict."""
+    out = {}
+    if not isinstance(info, dict):
+        return out
+    for key, src in _INFO_VALUATION_SRC:
+        v = info.get(src)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            continue
+        if key == "market_cap":
+            if v > 0:
+                out[key] = int(v)
+        elif key == "enterprise_value":
+            if v != 0:
+                out[key] = int(v)
+        elif 0 < v < 10000:
+            out[key] = round(float(v), 2)
+    return out
+
+
+def _info_currency(info, key):
+    """Código de divisa de `info[key]` TAL CUAL (3 letras; sin pasar a mayúsculas: «GBp», peniques, no es «GBP»), o None."""
+    v = info.get(key) if isinstance(info, dict) else None
+    if isinstance(v, str) and re.fullmatch(r"[A-Za-z]{3}", v.strip()):
+        return v.strip()
+    return None
+
+
+def decide_valuation(info, table):
+    """Medidas de valoración que se publican para un símbolo cuyo `info` trae alguna medida además de la capitalización.
+    `table`: lo que parse_valuation_measures(df, require_cap=False) sacó de la tabla (puede venir vacío o a medias).
+    -> (medidas publicadas, origen, notas para el log). Pura; nunca calcula una medida a partir de otras.
+      * Lo que `info` trae se publica tal cual; una medida que `info` no trae y la tabla sí, la de la tabla tal cual; si ninguna la trae, «—».
+      * Banda EV/capitalización (0,25-4): un EV fuera de ella no se publica, y con él las razones EV/EBITDA y EV/Revenue de la MISMA
+        fuente (Yahoo las calcula con ese EV); lo descartado no se rellena desde la otra fuente. Un EV sin capitalización no se publica.
+      * ADR (`currency` y `financialCurrency` presentes y distintas, sin pasar a mayúsculas: «GBp» != «GBP»): solo la capitalización
+        (de `info`; de la tabla si `info` no la trae) y EV/EBITDA y EV/Revenue de la tabla (si la tabla trae un EV fuera de banda, tampoco).
+      * Falta `currency` o `financialCurrency` (C): como misma moneda, con la banda y una nota.
+    Origen: "info", "mismatch" (ADR) o "unknown_currency" (C)."""
+    iv = parse_info_valuation(info)
+    table = table if isinstance(table, dict) else {}
+    notes = []
+    quote_cur, fin_cur = _info_currency(info, "currency"), _info_currency(info, "financialCurrency")
+    if quote_cur and fin_cur and quote_cur != fin_cur:
+        # B (ADR): `info` mezcla el precio (una moneda) con los estados (otra): su P/E, P/E forward, PEG, P/S, P/B y EV no son coherentes
+        # y NO se publican. Sí la capitalización (no depende de los estados) y EV/EBITDA y EV/Revenue de la tabla (Yahoo los calcula bien).
+        out = {}
+        if "market_cap" in iv:
+            out["market_cap"] = iv["market_cap"]
+        elif "market_cap" in table:
+            out["market_cap"] = table["market_cap"]
+        tev, cap = table.get("enterprise_value"), out.get("market_cap")
+        if tev is not None and cap and not (_EV_CAP_BAND[0] < tev / cap < _EV_CAP_BAND[1]):
+            notes.append(f"EV de la tabla ({tev / cap:.1f}x la capitalización) no es creíble: no se publica EV/EBITDA ni EV/Revenue")
+        else:
+            out.update({k: table[k] for k in _EV_RATIOS if k in table})
+        notes.append(f"monedas distintas (cotiza en {quote_cur}, reporta en {fin_cur}): no se publican P/E, P/E forward, PEG, P/S, P/B "
+                     f"ni EV de info; EV/EBITDA y EV/Revenue solo de la tabla")
+        return out, "mismatch", notes
+    out = dict(iv)
+    src = {k: "info" for k in out}
+    for key, _ in _VALUATION_LABELS:
+        if key not in out and key in table:
+            out[key], src[key] = table[key], "tabla"
+    ev, cap = out.get("enterprise_value"), out.get("market_cap")
+    if ev is not None and not cap:
+        # Como parse_stock_profile de siempre: un EV sin capitalización no se publica (no hay con qué contrastarlo). No es prueba de
+        # incoherencia, así que las razones se quedan.
+        out.pop("enterprise_value")
+        notes.append(f"EV de {src['enterprise_value']} sin capitalización con que contrastarlo: no se publica el EV")
+    elif ev is not None and not (_EV_CAP_BAND[0] < ev / cap < _EV_CAP_BAND[1]):
+        bad = src["enterprise_value"]
+        for k in ("enterprise_value",) + _EV_RATIOS:
+            if src.get(k) == bad:
+                out.pop(k, None)
+        notes.append(f"EV de {bad} ({ev / cap:.1f}x la capitalización) no es creíble: no se publica EV, EV/EBITDA ni EV/Revenue de {bad}")
+    filled = [_VALUATION_SHORT[k] for k, _ in _VALUATION_LABELS if src.get(k) == "tabla" and k in out]
+    if filled:
+        notes.append("info no trae " + ", ".join(filled) + ": se toma de la tabla tal cual")
+    if quote_cur and fin_cur:
+        return out, "info", notes
+    # C: falta una de las dos divisas: no se puede saber si es un ADR. Se trata como misma moneda (la banda EV/cap ya se ha aplicado).
+    missing = " ni ".join(k for k, v in (("currency", quote_cur), ("financialCurrency", fin_cur)) if not v)
+    notes.append(f"info sin {missing}: se trata como misma moneda (banda EV/cap activa); si es un ADR, P/E y P/B pueden mezclar monedas")
+    return out, "unknown_currency", notes
 
 
 # --- Diagnóstico de la tabla (D-01). yfinance 1.7.0 TRAGA las excepciones de la tabla (`YfConfig.debug.hide_exceptions = True` por
@@ -941,7 +1040,8 @@ def _yf_clear_request_cache():
 
 def fetch_stock_profile(symbol):
     """Yahoo: Ticker.info (profile, margins, balance sheet...) + the Valuation Measures table (market cap, EV, P/Es, EV/EBITDA)
-    -> parse + merge. {} on total failure (caller falls back to the previous feed). The valuation table failing alone is not
+    -> parse + merge. Valuation: decide_valuation when `info` carries any measure besides the market cap (FIXES_VALORACION_DESDE_INFO),
+    else the table path (merge_valuation, D-01/D-01c) unchanged. {} on total failure (caller falls back to the previous feed). The valuation table failing alone is not
     fatal: `info` figures are used and the `_valuation` marker says so (popped by attach_profiles, logged, never published);
     `_valuation_reason` carries the closed-class reason of the last attempt (also popped, never published)."""
     if _budget_exhausted(_DEADLINE) or _YF_ABANDONED:
@@ -950,10 +1050,11 @@ def fetch_stock_profile(symbol):
         try:
             _yf_pace()
             t = yf.Ticker(symbol)
-            prof = parse_stock_profile(t.info)
+            info = t.info
+            prof = parse_stock_profile(info)
             _yf_ok()
             if prof:
-                val, reasons, present, nocap = {}, [], (), False
+                val, reasons, present, nocap, table = {}, [], (), False, {}
                 for j in range(2):   # the table is a separate request: one retry before falling back to `info`
                     df = None
                     try:
@@ -968,6 +1069,7 @@ def fetch_stock_profile(symbol):
                             _valuation_measures_diag(df, symbol)
                         present = _valuation_present(df)
                         full = parse_valuation_measures(df, require_cap=False)
+                        table = full
                         val = full if "market_cap" in full else {}     # == parse_valuation_measures(df): el motivo, como siempre
                         why = _valuation_reason(df, val)
                         if why is None:
@@ -986,12 +1088,12 @@ def fetch_stock_profile(symbol):
                             # petición real por símbolo. Solo se reintenta una respuesta vacía o una excepción (salvo 429, abajo).
                             break
                     except YahooStop:
-                        val = {}
+                        val, table = {}, {}
                         break
                     except Exception as e:
                         if _valuation_http_diag(t, symbol, e):
                             _valuation_measures_diag(None, symbol)
-                        present = ()
+                        present, table = (), {}
                         reasons.append(f"excepción:{type(e).__name__}")
                         val = {}
                         if _is_rate_limit(e):
@@ -1001,30 +1103,51 @@ def fetch_stock_profile(symbol):
                             break
                     if j == 0:
                         time.sleep(random.uniform(0.5, 1.5))
-                if nocap:
-                    print(f"  ~ tabla de valoración {symbol}: tabla sin cap: EV/P-E de la tabla + cap de info", file=sys.stderr)
-                elif reasons and not _val_usable(val):
-                    print(f"  ! tabla de valoración {symbol}: {' / '.join(reasons)}: se usan las cifras de info", file=sys.stderr)
-                if val:
-                    old_ev, old_mc = prof.get("enterprise_value"), prof.get("market_cap")
-                    new_ev, new_mc = val.get("enterprise_value"), val.get("market_cap")
-                    if old_ev and new_ev and not (0.8 < old_ev / new_ev < 1.25):
-                        print(f"  ~ {symbol}: EV de info ({old_ev:,}) != tabla de valoración ({new_ev:,}): se usa la tabla (la que muestra Yahoo)", file=sys.stderr)
-                    if old_mc and new_mc and not (0.9 < old_mc / new_mc < 1.1):
-                        print(f"  ~ {symbol}: capitalización de info ({old_mc:,}) != tabla de valoración ({new_mc:,}): se usa la tabla", file=sys.stderr)
+                info_val = parse_info_valuation(info)
+                source = None
+                if any(k in info_val for k, _ in _VALUATION_LABELS if k != "market_cap"):
+                    # `info` trae medidas de valoración (FIXES_VALORACION_DESDE_INFO): se publica lo que sirve Yahoo, sin calcular nada.
+                    if reasons and not _val_usable(val):
+                        print(f"  ! tabla de valoración {symbol}: {' / '.join(reasons)}: se usan las cifras de info", file=sys.stderr)
+                    pub, source, notes = decide_valuation(info, table)
+                    for n in notes:
+                        print(f"  ~ valoración {symbol}: {n}", file=sys.stderr)
+                    for k, _ in _VALUATION_LABELS:
+                        prof.pop(k, None)
+                    prof.update(pub)
+                    cur = info.get("currency")
+                    if "market_cap" in prof and isinstance(cur, str) and re.fullmatch(r"[A-Za-z]{3}", cur.strip()):
+                        prof["cap_currency"] = cur.strip().upper()
+                    else:
+                        prof.pop("cap_currency", None)
                 else:
-                    # No table: `info` is all there is, and its EV is known to be wrong for some ADRs. An EV (and the EV/EBITDA derived
-                    # from it) that does not fit the market cap is never published.
-                    mc, ev = prof.get("market_cap"), prof.get("enterprise_value")
-                    if mc and ev and not (0.25 < ev / mc < 4):
-                        prof.pop("enterprise_value", None)
-                        prof.pop("ev_ebitda", None)
-                        print(f"  ! {symbol}: sin tabla de valoración y el EV de info ({ev / mc:.1f}x la capitalización) no es creíble: no se publica EV ni EV/EBITDA", file=sys.stderr)
-                prof = merge_valuation(prof, val, cap_from_info=nocap)
+                    # D: `info` no trae ninguna medida (salvo, quizá, la capitalización): la vía de siempre (D-01/D-01c), tal cual.
+                    if nocap:
+                        print(f"  ~ tabla de valoración {symbol}: tabla sin cap: EV/P-E de la tabla + cap de info", file=sys.stderr)
+                    elif reasons and not _val_usable(val):
+                        print(f"  ! tabla de valoración {symbol}: {' / '.join(reasons)}: se usan las cifras de info", file=sys.stderr)
+                    if val:
+                        old_ev, old_mc = prof.get("enterprise_value"), prof.get("market_cap")
+                        new_ev, new_mc = val.get("enterprise_value"), val.get("market_cap")
+                        if old_ev and new_ev and not (0.8 < old_ev / new_ev < 1.25):
+                            print(f"  ~ {symbol}: EV de info ({old_ev:,}) != tabla de valoración ({new_ev:,}): se usa la tabla (la que muestra Yahoo)", file=sys.stderr)
+                        if old_mc and new_mc and not (0.9 < old_mc / new_mc < 1.1):
+                            print(f"  ~ {symbol}: capitalización de info ({old_mc:,}) != tabla de valoración ({new_mc:,}): se usa la tabla", file=sys.stderr)
+                    else:
+                        # No table: `info` is all there is, and its EV is known to be wrong for some ADRs. An EV (and the EV/EBITDA derived
+                        # from it) that does not fit the market cap is never published.
+                        mc, ev = prof.get("market_cap"), prof.get("enterprise_value")
+                        if mc and ev and not (0.25 < ev / mc < 4):
+                            prof.pop("enterprise_value", None)
+                            prof.pop("ev_ebitda", None)
+                            print(f"  ! {symbol}: sin tabla de valoración y el EV de info ({ev / mc:.1f}x la capitalización) no es creíble: no se publica EV ni EV/EBITDA", file=sys.stderr)
+                    prof = merge_valuation(prof, val, cap_from_info=nocap)
                 prof["_valuation"] = _val_usable(val, prof.get("market_cap") if nocap else None)
                 prof["_valuation_nocap"] = bool(nocap and prof["_valuation"])   # tabla sin cap + cap de info (D-01c); nunca se publica
                 prof["_valuation_reason"] = None if prof["_valuation"] else (reasons[-1] if reasons else None)
                 prof["_valuation_measures"] = present   # medidas con valor en `Current` del último DataFrame (D-01c); nunca se publica
+                prof["_valuation_source"] = source      # "info" o None (vía de la tabla, D); nunca se publica
+                prof["_valuation_info"] = tuple(k for k, _ in _VALUATION_LABELS if k in info_val)   # lo que trajo info; nunca se publica
                 return prof
         except YahooStop:
             return {}
@@ -1068,7 +1191,7 @@ def _profile_warnings(symbol, new, old):
     return msgs
 
 
-_LAST_VALUATION = {"table": 0, "table_nocap": 0, "fresh": 0, "reused": 0}   # filled by attach_profiles: fresh / reused profiles and how many fresh got the table
+_LAST_VALUATION = {"table": 0, "table_nocap": 0, "fresh": 0, "reused": 0, "from_info": 0, "mismatch": 0, "unknown_currency": 0}   # filled by attach_profiles: fresh / reused profiles and how many fresh got the table
 
 
 def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_streak=5):
@@ -1080,6 +1203,8 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     global _LAST_VALUATION
     streak, fresh, kept, val_ok, val_nocap = 0, 0, 0, 0, 0
+    src_n = {"info": 0, "mismatch": 0, "unknown_currency": 0}       # FIXES_VALORACION_DESDE_INFO: de dónde sale la valoración publicada
+    info_has = {k: 0 for k, _ in _VALUATION_LABELS}                  # perfiles frescos cuyo `info` trae cada medida
     why = {r: 0 for r in VALUATION_REASONS}
     why["excepción"] = 0
     meas = {k: 0 for k, _ in _VALUATION_LABELS}   # D-01c: cuántos perfiles frescos traen cada medida en la tabla
@@ -1105,6 +1230,12 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
             for k in prof.pop("_valuation_measures", None) or ():
                 if k in meas:
                     meas[k] += 1
+            src = prof.pop("_valuation_source", None)
+            if src in src_n:
+                src_n[src] += 1
+            for k in prof.pop("_valuation_info", None) or ():
+                if k in info_has:
+                    info_has[k] += 1
             reason = prof.pop("_valuation_reason", None)
             if reason:
                 why["excepción" if reason.startswith("excepción:") else reason] += 1
@@ -1127,16 +1258,25 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
                 s["profile_as_of"] = old["profile_as_of"]
             kept += 1
     print(f"  profiles: {fresh} fresh, {kept} reused from the previous feed, {len(stocks) - fresh - kept} without data")
-    print(f"  valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): {val_ok} of {fresh} fresh profiles" + ("" if val_ok == fresh else "  <-- the rest use Ticker.info figures, which can be wrong for ADRs"))
+    print(f"  valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): {val_ok} of {fresh} fresh profiles" + ("" if val_ok == fresh else "  <-- the rest have no usable table: Ticker.info and the «valoración» line below say what is published"))
     # Per-field coverage, so the log shows at a glance whether Yahoo is returning each metric (a field that drops to 0
     # across the board means Yahoo renamed it). Missing values are normal for banks / loss-makers / foreign listings.
-    _LAST_VALUATION = {"table": val_ok, "table_nocap": val_nocap, "fresh": fresh, "reused": kept}
+    from_info = src_n["info"] + src_n["unknown_currency"]
+    _LAST_VALUATION = {"table": val_ok, "table_nocap": val_nocap, "fresh": fresh, "reused": kept,
+                       "from_info": from_info, "mismatch": src_n["mismatch"], "unknown_currency": src_n["unknown_currency"]}
     print(f"  tabla: {val_ok}/{len(stocks)} (vacías {why['vacía']}, sin cap {why['sin Market Cap']}, sin núcleo {why['sin medida núcleo']}, "
           f"excepciones {why['excepción']})"
-          + (f"; {val_nocap} de ellas sin cap en la tabla: EV/P-E de la tabla + cap de info" if val_nocap else ""))
+          # FIXES_VALORACION_DESDE_INFO: «EV/P-E de la tabla + cap de info» solo es verdad en la vía D; qué se publica lo dice «valoración»
+          + (f"; {val_nocap} de ellas sin cap en la tabla (qué se publica: línea «valoración»)" if val_nocap else ""))
     print("  tabla, medidas con valor: " + ", ".join(f"{_VALUATION_SHORT[k]} {n}/{len(stocks)}" for k, n in meas.items()))
-    cov = ", ".join(f"{k} {sum(1 for s in stocks if k in s)}" for k in PROFILE_FIELDS if k not in ("cap_currency", "financial_currency"))
-    print(f"  profile coverage (of {len(stocks)} stocks): {cov}")
+    print(f"  valoración: {from_info} de {fresh} perfiles frescos desde info ({src_n['unknown_currency']} de ellos sin divisa de cotización "
+          f"o de reporte); {src_n['mismatch']} ADR con monedas distintas (solo capitalización de info + EV/EBITDA y EV/Revenue de la "
+          f"tabla); {fresh - from_info - src_n['mismatch']} por la vía de la tabla (info sin medidas)")
+    # Cobertura de lo PUBLICADO (tras decidir, sobre todas las acciones, frescas y reutilizadas) y, para las medidas de valoración, entre
+    # paréntesis cuántos perfiles frescos traían la medida en `info`: así un hueco entre lo que Yahoo sirve y lo publicado se ve aquí.
+    cov = ", ".join(f"{k} {sum(1 for s in stocks if k in s)}" + (f" (info {info_has[k]})" if k in info_has else "")
+                    for k in PROFILE_FIELDS if k not in ("cap_currency", "financial_currency"))
+    print(f"  profile coverage (of {len(stocks)} stocks): {cov}  [valuation: published (info brought it, fresh profiles)]")
     return stocks
 
 
@@ -2475,6 +2615,11 @@ def compute_health(data, today=None):
                      "valuation_table": int(_LAST_VALUATION.get("table", 0)),
                      # D-01c: de esas, cuántas sin capitalización en la tabla (cifras de la tabla + capitalización de info)
                      "valuation_table_nocap": int(_LAST_VALUATION.get("table_nocap", 0)),
+                     # FIXES_VALORACION_DESDE_INFO: perfiles frescos con la valoración de info (incluye los de divisa desconocida), ADR con
+                     # monedas distintas (solo cap + razones EV de la tabla) y, de los de info, los que no traían alguna de las dos divisas
+                     "valuation_from_info": int(_LAST_VALUATION.get("from_info", 0)),
+                     "valuation_currency_mismatch": int(_LAST_VALUATION.get("mismatch", 0)),
+                     "valuation_currency_unknown": int(_LAST_VALUATION.get("unknown_currency", 0)),
                      "oldest_days": max(ages) if ages else None,
                      "older_than_7d": sum(1 for a in ages if a > 7)},
     }
@@ -2559,7 +2704,9 @@ def main():
           f"perfiles: {h['profiles']['with_data']}/{h['profiles']['stocks']} con datos, el más antiguo de {h['profiles']['oldest_days']} días, "
           f"{h['profiles']['older_than_7d']} con más de 7 días; "
           f"tabla de valoración de Yahoo: {h['profiles']['valuation_table']}/{h['profiles']['with_data']} "
-          f"(sin cap en la tabla: {h['profiles']['valuation_table_nocap']})")
+          f"(sin cap en la tabla: {h['profiles']['valuation_table_nocap']}); valoración desde info: "
+          f"{h['profiles']['valuation_from_info']} (sin divisa: {h['profiles']['valuation_currency_unknown']}), ADR con monedas distintas: "
+          f"{h['profiles']['valuation_currency_mismatch']}")
     data = sanitize_for_json(data)
 
     with open("data.json", "w") as f:

@@ -1,0 +1,62 @@
+.........FFF............                                                 [100%]
+=================================== FAILURES ===================================
+___________ test_P2C_sin_financial_currency_es_misma_moneda_con_nota ___________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f98d1f7bcb0>
+capsys = <_pytest.capture.CaptureFixture object at 0x7f98e2386780>
+
+    def test_P2C_sin_financial_currency_es_misma_moneda_con_nota(monkeypatch, capsys):
+        info = {k: v for k, v in F.INFO_AAPL.items() if k != "financialCurrency"}
+        p, _ = _perfil(monkeypatch, "aapl_tabla_200", info)
+        err = capsys.readouterr().err
+        assert _val(p) == {"market_cap": 4_920_000_000_000, "enterprise_value": 5_000_000_000_000, "pe_trailing": 37.71,
+                           "pe_forward": 32.03, "ev_ebitda": 29.15, "ev_revenue": 13.30}
+>       assert p["_valuation_source"] == "unknown_currency"
+E       AssertionError: assert 'info' == 'unknown_currency'
+E         
+E         - unknown_currency
+E         + info
+
+tests/test_valoracion_desde_info.py:132: AssertionError
+____________ test_P2C_sin_financial_currency_la_banda_sigue_activa _____________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f98d1e2d710>
+capsys = <_pytest.capture.CaptureFixture object at 0x7f98e2386650>
+
+    def test_P2C_sin_financial_currency_la_banda_sigue_activa(monkeypatch, capsys):
+        """Un ADR al que Yahoo no le pone financialCurrency: la banda es lo que impide publicar su EV absurdo (y sus razones de info)."""
+        info = {k: v for k, v in F.INFO_ASML.items() if k != "financialCurrency"}
+        p, _ = _perfil(monkeypatch, "asml_tabla_200", info)
+        v = _val(p)
+        assert "enterprise_value" not in v and v.get("ev_ebitda") != 1639.56 and v.get("ev_revenue") != 672.09
+        assert "ev_ebitda" not in v and "ev_revenue" not in v       # las de info se descartan con su EV y NO se rellenan desde la tabla
+        assert v["market_cap"] == 506_100_000_000
+        assert v["pe_trailing"] == 32.41 and v["pb"] == 1127.5      # supuesto C: sin financialCurrency no hay forma de saberlo (informe)
+        err = capsys.readouterr().err
+>       assert "no es creíble" in err and "info sin financialCurrency" in err
+E       assert ('no es creíble' in "  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'r...aloración SYN: EV de info (52.4x la capitalización) no es creíble: no se publica EV, EV/EBITDA ni EV/Revenue de info\n" and 'info sin financialCurrency' in "  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'r...aloración SYN: EV de info (52.4x la capitalización) no es creíble: no se publica EV, EV/EBITDA ni EV/Revenue de info\n")
+
+tests/test_valoracion_desde_info.py:146: AssertionError
+__________ test_P2C_sin_currency_de_cotizacion_tambien_es_desconocida __________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f98d1e297e0>
+
+    def test_P2C_sin_currency_de_cotizacion_tambien_es_desconocida(monkeypatch):
+        info = {k: v for k, v in F.INFO_AAPL.items() if k != "currency"}
+        p, _ = _perfil(monkeypatch, "aapl_tabla_200", info)
+>       assert p["_valuation_source"] == "unknown_currency" and p["pe_trailing"] == 37.71 and "cap_currency" not in p
+E       AssertionError: assert ('info' == 'unknown_currency'
+E         
+E         - unknown_currency
+E         + info)
+
+tests/test_valoracion_desde_info.py:152: AssertionError
+----------------------------- Captured stderr call -----------------------------
+  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 9 elementos; caché: sí
+  tabla de valoración, medidas (1 por run, SYN): con valor: Enterprise Value/EBITDA, Enterprise Value/Revenue; sin valor: Market Cap, Enterprise Value, Trailing P/E, Forward P/E, PEG Ratio (5yr expected), Price/Sales, Price/Book
+  ~ valoración SYN: info no trae EV/Revenue: se toma de la tabla tal cual
+=========================== short test summary info ============================
+FAILED tests/test_valoracion_desde_info.py::test_P2C_sin_financial_currency_es_misma_moneda_con_nota
+FAILED tests/test_valoracion_desde_info.py::test_P2C_sin_financial_currency_la_banda_sigue_activa
+FAILED tests/test_valoracion_desde_info.py::test_P2C_sin_currency_de_cotizacion_tambien_es_desconocida
+3 failed, 21 passed in 0.60s

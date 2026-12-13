@@ -243,6 +243,7 @@ _DICT_SCHEMA = {   # secciones de un solo objeto: ruta -> claves permitidas
     "staking.eth_lido": frozenset({"apr", "apr_sma7", "as_of", "source"}) | _STALE,
     "health": frozenset({"stale_symbols", "history_reused", "profiles", "fx_stale", "budget_exhausted"}),
     "health.profiles": frozenset({"stocks", "with_data", "fresh", "reused", "valuation_table", "valuation_table_nocap",
+                                    "valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown",
                                     "oldest_days", "older_than_7d"}),
 }
 _SYMBOL_RE = re.compile(r"^[A-Za-z0-9.^=\-]{1,15}$")
@@ -399,12 +400,24 @@ def _valuation_table_warning(d, prev):
     nocap = hp.get("valuation_table_nocap", 0) if "valuation_table_nocap" in hp else 0
     if not (isinstance(nocap, int) and not isinstance(nocap, bool) and 0 <= nocap <= table):
         return "health.profiles.valuation_table_nocap no válido: no se juzga la tabla de valoración"
+    # FIXES_VALORACION_DESDE_INFO: de dónde sale la valoración (opcionales: feeds anteriores no los traen). Enteros entre 0 y los perfiles
+    # frescos; info + ADR no pueden pasar de los frescos y los de divisa desconocida son parte de los de info. Si no, no se juzga.
+    src = {k: hp.get(k, 0) for k in ("valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown")}
+    for k, v in src.items():
+        if not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= fresh):
+            return "health.profiles.%s no válido: no se juzga la tabla de valoración" % k
+    if src["valuation_from_info"] + src["valuation_currency_mismatch"] > fresh or src["valuation_currency_unknown"] > src["valuation_from_info"]:
+        return ("health.profiles.valuation_from_info / valuation_currency_mismatch / valuation_currency_unknown no válidos (no cuadran con "
+                "los perfiles frescos): no se juzga la tabla de valoración")
     if stocks < 5:
         return None
     measured = ("tabla de valoración en %d de %d acciones (perfiles: %d frescos, %d reutilizados del feed anterior, %d sin datos)"
                 % (table, stocks, fresh, reused, max(0, stocks - fresh - reused)))
     if nocap:
         measured += "; %d de ellas sin cap en la tabla (cap de info)" % nocap
+    if src["valuation_from_info"] or src["valuation_currency_mismatch"]:
+        measured += ("; valoración desde info en %d (sin divisa: %d), %d ADR con monedas distintas"
+                     % (src["valuation_from_info"], src["valuation_currency_unknown"], src["valuation_currency_mismatch"]))
     if fresh < VALUATION_TABLE_MIN_FRACTION * stocks:
         return Alert("faltan perfiles frescos de Yahoo (info): " + measured)
     if not _table_low(stocks, fresh, table):
