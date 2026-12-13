@@ -1,0 +1,7 @@
+registro main: 259 filas; registro nuevo: 358 filas (99 nuevas, 99 dormant entre las nuevas)
+run alta1            ficheros 1016 -> 1016 | idénticos byte a byte 1012 | distintos 4 ['health.json', 'index.json', 'manifest-root.json', 'manifest.json'] | peticiones a Yahoo 129 -> 129 | EQUIVALENTE (acotada)
+run alta2            ficheros 1976 -> 1976 | idénticos byte a byte 1972 | distintos 4 ['health.json', 'index.json', 'manifest-root.json', 'manifest.json'] | peticiones a Yahoo 178 -> 178 | EQUIVALENTE (acotada)
+run alta3            ficheros 2936 -> 2936 | idénticos byte a byte 2932 | distintos 4 ['health.json', 'index.json', 'manifest-root.json', 'manifest.json'] | peticiones a Yahoo 178 -> 178 | EQUIVALENTE (acotada)
+run alta4            ficheros 2936 -> 2936 | idénticos byte a byte 2932 | distintos 4 ['health.json', 'index.json', 'manifest-root.json', 'manifest.json'] | peticiones a Yahoo 98 -> 98 | EQUIVALENTE (acotada)
+run diario_hot_warm  ficheros 2936 -> 2936 | idénticos byte a byte 2932 | distintos 4 ['health.json', 'index.json', 'manifest-root.json', 'manifest.json'] | peticiones a Yahoo 268 -> 268 | EQUIVALENTE (acotada)
+VEREDICTO: equivalente (acotada)
