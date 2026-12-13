@@ -144,6 +144,10 @@ def test_solo_las_filas_nuevas_llevan_metadatos_y_estan_en_dormant(raw):
     for r in raw["symbols"]:
         if r["symbol"] in NUEVAS:
             continue
+        # REQUISITO CAMBIADO (tramo 1, auditorias/FIXES_TRAMO1.md): las 99 filas `dormant` del tramo 1 (con `country` y su anotación) las fija
+        # tests/test_tramo1.py; aquí se siguen comprobando todas las demás igual que antes.
+        if "tramo1-mcap@2026-12-04" in (r.get("lists") or {}):
+            continue
         # REQUISITO CAMBIADO (F6, auditorias/FIXES_F6_TOP50.md): las 8 filas nuevas del top 50 del 27-11 entran `dormant` (con `country`). Antes: solo ENPH y
         # ORSTED.CO `dormant` y ninguna otra fila con metadatos.
         if r["symbol"] in F6_DORMANT:
