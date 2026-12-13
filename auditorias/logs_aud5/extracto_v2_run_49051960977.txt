@@ -1,0 +1,13 @@
+# Extractos de Publish feed v2, run 49051960977 (2026-12-13 01:36 UTC): job fetch (job_150882955466) y job validate/publish (job_150883721434).
+# 'peticiones a Yahoo' = contador de llamadas con ritmo (fm._YF_REQS), NO peticiones HTTP reales (ver AX-10 en AUD5_FETCH.md).
+
+== job_150882955466.log
+sitio anterior: 2647 ficheros, 35649610 bytes, 21.9 s (modo full)
+  ! cripto del registro que no aparece en el lote de CoinGecko (dormant, not_listed): ['TON']
+v2: 259 en el registro, 219 tocaban, 219 actualizados, 0 fallidos, 0 aplazados, 0 con descarga larga; 269 peticiones a Yahoo (268 llamadas); 35354004 bytes en total
+== job_150883721434.log
+sitio anterior: 718 ficheros, 7371349 bytes, 4.5 s (modo validate)
+##[warning]topes por encima del 50 % (aviso, no bloquea): MAX_REGISTRY_SYMBOLS 65 % (259 de 400)
+##[warning]1 símbolos sin publicar en este run (detalle en health.json): TON (not_listed)
+##[warning]criptos del registro que no aparecen en el lote de CoinGecko (dormant, not_listed): TON
+OK v2: 2888 ficheros, 3 avisos
