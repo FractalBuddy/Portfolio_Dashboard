@@ -44,6 +44,14 @@ def _raw():
     return json.loads(REGISTRY.read_text(encoding="utf-8"))
 
 
+TRAMO1_LID = "tramo1-mcap@2026-12-04"          # REQUISITO CAMBIADO (tramo 1, auditorias/FIXES_TRAMO1.md): 99 filas `dormant` más; ver _rows_sin_tramo1
+
+
+def _rows_sin_tramo1():
+    """El registro sin las 99 filas del tramo 1: lo que estos tests fijaban antes como «el registro real» (las 99 las fija tests/test_tramo1.py)."""
+    return [r for r in _rows() if TRAMO1_LID not in (r.get("lists") or {})]
+
+
 def _rows():
     return c.load_registry(REGISTRY)
 
@@ -70,7 +78,7 @@ def test_los_50_estan_en_el_registro_con_la_misma_grafia():
 
 
 def test_tamano_del_registro_y_filas_dormant():
-    rows = _rows()
+    rows = _rows_sin_tramo1()                         # REQUISITO CAMBIADO (tramo 1): antes `_rows()` (259 filas; ahora 358, ver tests/test_tramo1.py)
     assert len(rows) == FILAS_ANTES + len(NUEVAS_F6)
     # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): antes `== F5_DORMANT | set(NUEVAS_F6)` (las 10 pendientes de sonda).
     # Las 10 pasan a `active` y la única `dormant` es ROG.SW (retirada: 404 en Yahoo; Roche se queda con RO.SW).
@@ -91,7 +99,7 @@ def test_la_sonda_por_defecto_prueba_las_dormant_f5_y_f6():
     import symbol_probe as sp
     # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): antes se comprobaba sobre el registro real tal cual. Ahora, con las 10 devueltas a `dormant` (el
     # estado en que se sondearon) y ROG.SW a `active` (como estaba), la selección sigue siendo exactamente esas 10; con el real tal cual, solo ROG.SW.
-    rows = _rows()
+    rows = _rows_sin_tramo1()                         # REQUISITO CAMBIADO (tramo 1): antes `_rows()`
     assert [e["symbol"] for e in sp.select(rows)] == ["ROG.SW"]
     sondeado = [dict(e, status="dormant") if e["symbol"] in F5_DORMANT | set(NUEVAS_F6) else dict(e, status="active") if e["symbol"] == "ROG.SW" else e
                 for e in rows]
@@ -161,7 +169,8 @@ def test_la_lista_real_pasa_list_problems_y_load_registry_doc_la_devuelve():
     assert c.list_problems(raw["lists"], raw["symbols"]) == []
     assert c.registry_problems(raw) == []
     rows, lists = c.load_registry_doc(REGISTRY)
-    assert list(lists) == [LID] and lists[LID]["symbols"] == TOP50 and len(rows) == FILAS_ANTES + len(NUEVAS_F6)
+    # REQUISITO CAMBIADO (tramo 1): +99 filas `dormant` sin lista en la raíz. Antes: `len(rows) == FILAS_ANTES + len(NUEVAS_F6)` (259).
+    assert list(lists) == [LID] and lists[LID]["symbols"] == TOP50 and len(rows) == FILAS_ANTES + len(NUEVAS_F6) + 99
 
 
 # ------------------------------------------------------------------ punto 4: publicación de extremo a extremo y controles negativos
@@ -291,8 +300,11 @@ def test_control_negativo_con_la_lista_estropeada_ni_el_generador_ni_el_validado
 
 # ------------------------------------------------------------------ punto 5: límites
 def test_limites_el_registro_queda_bajo_el_80_por_ciento_de_su_tope():
+    # REQUISITO CAMBIADO (tramo 1, auditorias/FIXES_TRAMO1.md): el dueño aprueba (7-12-2026) pasar a 358 filas (99 `dormant`): 89,5 % del tope, POR
+    # ENCIMA del 80 % que este test vigilaba. Antes: `n == 259 and n / MAX < 0.8`. Ahora se fija el número exacto y que no se llega al tope; el
+    # cruce del 80 % queda avisado en la primera línea del informe. Cualquier fila más hace fallar este test (no hay margen silencioso).
     n = len(_rows())
-    assert n == 259 and n / c.MAX_REGISTRY_SYMBOLS < 0.8                                  # 259 de 400 = 64,75 %; parar si pasara de 320
+    assert n == 358 and n / c.MAX_REGISTRY_SYMBOLS < 0.9
     assert c.MAX_REGISTRY_SYMBOLS == 400 and c.HEADROOM_WARN_FRACTION == 0.5               # el aviso al 50 % no cambia
 
 

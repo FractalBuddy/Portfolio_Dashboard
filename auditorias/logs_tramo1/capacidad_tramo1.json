@@ -1,0 +1,132 @@
+[
+ {
+  "label": "main (259 filas)",
+  "filas": 259,
+  "yahoo_activas": 240,
+  "hot": 49,
+  "warm": 170,
+  "gen2_segundos_simulado": 1.7,
+  "peticiones_yahoo_run_diario": 268,
+  "total_bytes": 42369271,
+  "files": 2936,
+  "index_bytes": 36877,
+  "manifest_bytes": 305421,
+  "health_bytes": 30455,
+  "manifest_root_bytes": 24313,
+  "max_file_bytes": {
+   "health": 30455,
+   "news": 78,
+   "macro": 540,
+   "manifest": 305421,
+   "manifest_root": 24313,
+   "index": 36877,
+   "crypto": 48222,
+   "latest": 671,
+   "intraday": 11584,
+   "manifest_shard": 1467,
+   "daily": 19370
+  },
+  "validador_errores": [],
+  "validador_avisos_holgura": [
+   "topes por encima del 50 % (aviso, no bloquea): MAX_BYTES[manifest] 51 % (305421 de 600000); MAX_REGISTRY_SYMBOLS 65 % (259 de 400); manifest.json (formato 1) crece ~1,3 KB por símbolo: el cliente debería pasar a manifest-root.json + s/<SYM>/manifest.json (formato 2, contrato §3) antes de que llegue al tope; site_download.py tampoco puede bajarlo por encima"
+  ],
+  "stats_gen2": {
+   "due": 219,
+   "updated": 219,
+   "failed": 0,
+   "deferred": 0,
+   "backfilled": 0
+  }
+ },
+ {
+  "label": "rama con las 99 activas (358 filas)",
+  "filas": 358,
+  "yahoo_activas": 339,
+  "hot": 49,
+  "warm": 269,
+  "gen2_segundos_simulado": 2.4,
+  "peticiones_yahoo_run_diario": 367,
+  "total_bytes": 59498141,
+  "files": 4124,
+  "index_bytes": 50708,
+  "manifest_bytes": 427609,
+  "health_bytes": 42670,
+  "manifest_root_bytes": 33954,
+  "max_file_bytes": {
+   "health": 42670,
+   "news": 78,
+   "macro": 540,
+   "manifest": 427609,
+   "manifest_root": 33954,
+   "index": 50708,
+   "crypto": 48222,
+   "latest": 671,
+   "intraday": 11584,
+   "manifest_shard": 1467,
+   "daily": 19370
+  },
+  "validador_errores": [],
+  "validador_avisos_holgura": [
+   "topes por encima del 50 % (aviso, no bloquea): MAX_BYTES[manifest] 71 % (427609 de 600000); MAX_REGISTRY_SYMBOLS 90 % (358 de 400); manifest.json (formato 1) crece ~1,3 KB por símbolo: el cliente debería pasar a manifest-root.json + s/<SYM>/manifest.json (formato 2, contrato §3) antes de que llegue al tope; site_download.py tampoco puede bajarlo por encima"
+  ],
+  "stats_gen2": {
+   "due": 318,
+   "updated": 318,
+   "failed": 0,
+   "deferred": 0,
+   "backfilled": 0
+  }
+ },
+ {
+  "label": "rama tal cual: las 99 dormant (358 filas; lo que se fusiona)",
+  "filas": 358,
+  "yahoo_activas": 240,
+  "hot": 49,
+  "warm": 170,
+  "gen2_segundos_simulado": 1.7,
+  "peticiones_yahoo_run_diario": 268,
+  "total_bytes": 42387991,
+  "files": 2936,
+  "index_bytes": 50015,
+  "manifest_bytes": 305421,
+  "health_bytes": 36037,
+  "manifest_root_bytes": 24313,
+  "max_file_bytes": {
+   "health": 36037,
+   "news": 78,
+   "macro": 540,
+   "manifest": 305421,
+   "manifest_root": 24313,
+   "index": 50015,
+   "crypto": 48222,
+   "latest": 671,
+   "intraday": 11584,
+   "manifest_shard": 1467,
+   "daily": 19370
+  },
+  "validador_errores": [],
+  "validador_avisos_holgura": [
+   "topes por encima del 50 % (aviso, no bloquea): MAX_BYTES[manifest] 51 % (305421 de 600000); MAX_REGISTRY_SYMBOLS 90 % (358 de 400); manifest.json (formato 1) crece ~1,3 KB por símbolo: el cliente debería pasar a manifest-root.json + s/<SYM>/manifest.json (formato 2, contrato §3) antes de que llegue al tope; site_download.py tampoco puede bajarlo por encima"
+  ],
+  "stats_gen2": {
+   "due": 219,
+   "updated": 219,
+   "failed": 0,
+   "deferred": 0,
+   "backfilled": 0
+  }
+ },
+ {
+  "cupo_descargas_largas": 80,
+  "runs_para_dar_de_alta_99": 2,
+  "MAX_REGISTRY_SYMBOLS": 400,
+  "MAX_BYTES_manifest": 600000,
+  "MAX_BYTES_index": 120000,
+  "MAX_BYTES_health": 200000,
+  "MAX_BYTES_manifest_root": 600000,
+  "MAX_SITE_BYTES": 120000000,
+  "MAX_SITE_FILES": 12000,
+  "ratio_peticiones": 1.369,
+  "ratio_manifest": 1.4
+ }
+]

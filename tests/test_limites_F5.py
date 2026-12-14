@@ -31,7 +31,8 @@ def test_el_aviso_del_50_por_ciento_salta_con_el_tamano_real_del_registro():
     ctx = Ctx()
     sc._check_headroom({}, len(c.load_registry(ROOT / "registry.json")), ctx)
     # REQUISITO CAMBIADO (F6, auditorias/FIXES_F6_TOP50.md): F6 añade 8 filas `dormant` (251 -> 259). Antes: "63 % (251 de 400)". El umbral del aviso no cambia.
-    assert ctx.w and "MAX_REGISTRY_SYMBOLS 65 % (259 de 400)" in ctx.w[0]
+    # REQUISITO CAMBIADO (tramo 1, auditorias/FIXES_TRAMO1.md): +99 filas `dormant` (259 -> 358). Antes: "65 % (259 de 400)".
+    assert ctx.w and "MAX_REGISTRY_SYMBOLS 90 % (358 de 400)" in ctx.w[0]
     ctx = Ctx()
     sc._check_headroom({}, 199, ctx)                                                         # control negativo: por debajo del 50 %, sin aviso
     assert ctx.w == []
