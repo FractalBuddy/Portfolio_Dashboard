@@ -492,7 +492,10 @@ def test_medicion_de_peticiones_y_tamano_con_el_registro_real(world, tmp_path, c
     yahoo = [e for e in reg if e["kind"] == "yahoo"]
     hot = [e for e in yahoo if e["tier"] == "hot"]
     rows, prev, t = [], None, NOW
-    for label, hours in (("alta 1", 0), ("alta 2", 1), ("alta 3", 1), ("solo hot (+6 h)", 6), ("hot + warm (+21 h)", 21), ("hot (+6 h)", 6)):
+    # REQUISITO CAMBIADO (activación del tramo 1, auditorias/FIXES_ACTIVAR_TRAMO1.md): con las 99 filas nuevas activas hay 339 símbolos de Yahoo activos y el cupo
+    # de 80 descargas largas por run exige 5 runs de alta (80+80+80+80+19), no 3 (antes: 240 activos = 3 × 80). Las aserciones no cambian: el cupo reparte el alta
+    # (las dos primeras altas, 80 cada una), y los runs de «solo hot» siguen sin descargas largas y con ≤ 2 peticiones por símbolo hot.
+    for label, hours in (("alta 1", 0), ("alta 2", 1), ("alta 3", 1), ("alta 4", 1), ("alta 5", 1), ("solo hot (+6 h)", 6), ("hot + warm (+21 h)", 21), ("hot (+6 h)", 6)):
         t += timedelta(hours=hours)
         world.calls.clear()
         out, run = gen(tmp_path, label.replace(" ", "_").replace("+", "p").replace("(", "").replace(")", ""), prev=prev, now=t, registry=reg)
@@ -516,8 +519,9 @@ def test_medicion_de_peticiones_y_tamano_con_el_registro_real(world, tmp_path, c
                 mf["total_bytes"], gz, len(mf["files"]), os.path.getsize(os.path.join(prev, "v2", "manifest.json")), len(hot),
                 sum(e["tier"] == "warm" for e in yahoo), sum(e["tier"] == "cold" for e in yahoo)))
     assert rows[0][4] == f2.BACKFILL_MAX_PER_RUN and rows[1][4] == f2.BACKFILL_MAX_PER_RUN         # el cupo reparte el alta
-    assert rows[3][1] <= 2 * len(hot) and rows[3][4] == 0                                          # run de solo hot: ≤ 2 peticiones por símbolo, ninguna larga
-    assert rows[5][1] <= 2 * len(hot)
+    assert rows[4][4] == sum(e["status"] == "active" for e in yahoo) - 4 * f2.BACKFILL_MAX_PER_RUN            # la última alta es el resto (19 con el tramo 1 activo)
+    assert rows[5][1] <= 2 * len(hot) and rows[5][4] == 0                                          # run de solo hot: ≤ 2 peticiones por símbolo, ninguna larga
+    assert rows[7][1] <= 2 * len(hot)
     # REQUISITO CAMBIADO (universo top 50): las filas `dormant` (pendientes de la sonda) no se piden; «todos» = todos los ACTIVOS. Que las dormant
     # no tengan ficheros también se comprueba (si se pidieran, aquí se vería).
     assert all(jl(prev, "s/%s/latest.json" % e["symbol"]) for e in yahoo if e["status"] == "active")  # tras el alta, todos los activos publicados

@@ -71,7 +71,7 @@ Qué cambia respecto al feed actual (auditoría 08, BE-01..BE-09):
 |---|---|---|
 | Publicación | rama `data` (force-push) + jsDelivr | GitHub Pages con `actions/deploy-pages` (artefacto; **ningún commit a ninguna rama**) |
 | Forma | un `data.json` de ~10 MB | un fichero por símbolo: `index.json`, `s/<SYM>/latest.json`, `s/<SYM>/d/<AAAA>.json`, `s/<SYM>/i.json`, `crypto/latest.json`, `macro.json`, `news.json`, `health.json`, `manifest.json` (formato 1) y, aditivo, `manifest-root.json` + `s/<SYM>/manifest.json` (formato 2, por trozos; contrato §3) |
-| Contenido | llevaba `your_funds` y listas del dueño (ya no, desde el cierre del corte) | **genérico**: `registry.json` (242 símbolos públicos y neutros). Lo del dueño va a Supabase |
+| Contenido | llevaba `your_funds` y listas del dueño (ya no, desde el cierre del corte) | **genérico**: `registry.json` (358 filas públicas y neutras: 357 activas —339 de Yahoo y 18 cripto— y `ROG.SW` en `dormant`; tras la activación del tramo 1 del 14-12-2026, ver `docs/AMPLIAR_UNIVERSO.md`). Lo del dueño va a Supabase |
 | Divisa | `price` sin divisa | `currency` + `unit` (+ `price_unit_divisor`) explícitos; `GBp` ≠ `GBP`; sin divisa/unidad verificada no se publica |
 | Histórico | `max` entero en cada run | **incremental**: ~1 mes por símbolo y run, fusionado por fecha; los años cerrados no se reescriben |
 | Símbolo muerto | 2 desaparecidos paran el run | no bloquea: `stale` hasta 30 días, `invalid`/`delisted`, reintento semanal |
@@ -105,7 +105,7 @@ cualquier sitio que los lleve: el arreglo está en el generador, que **descarta*
 y una línea `~ SÍMBOLO: n barras descartadas` en el log). Un símbolo que pierde más de 3 barras (o más del 1 %) se considera sospechoso y no se publica (`problems.suspect`, aviso en el
 resumen del run). Detalle en `docs/CONTRATO_FEED_V2.md` y `auditorias/FIXES_FEED_V2_NEG.md`.
 
-**Mediciones** (datos sintéticos del test `tests/test_feed_v2.py::test_medicion_...`, con el `registry.json` real: 224 símbolos de Yahoo, 49 hot / 153 warm / 22 cold;
+**Mediciones** (de noviembre, con el registro de entonces; las del registro de hoy están en `auditorias/FIXES_ACTIVAR_TRAMO1.md` § 3. Datos sintéticos del test `tests/test_feed_v2.py::test_medicion_...`, con el `registry.json` real: 224 símbolos de Yahoo, 49 hot / 153 warm / 22 cold;
 `V2_MEASURE=1 pytest -s tests/test_feed_v2.py -k medicion` las imprime):
 
 | Run | Llamadas a Yahoo | Tamaño total |
@@ -131,7 +131,7 @@ Además, en cada run: 1 llamada a CoinGecko (250 monedas), ~5 a FRED (con clave)
    `gh api repos/actions/upload-pages-artifact/git/ref/tags/v3.0.1 --jq .object.sha` (debe ser `56afc609…`) y `gh api repos/actions/deploy-pages/git/ref/tags/v4.0.5 --jq .object.sha`
    (`d6db9016…`). Si Dependabot propone versiones nuevas, mejor.
 6. **Actions → «Publish feed v2» → Run workflow.** El primer run es «primer run» (404 en `manifest.json`) y solo publica ~80 símbolos (cupo de altas); lánzalo 2-3 veces seguidas
-   (o espera al cron) hasta que `health.json.counts.published` iguale a los símbolos de Yahoo del registro (224). Revisa `health.json.problems.unit_mismatch` (`{símbolo: {registro, yahoo}}`) y `problems.failed` (`{símbolo: motivo}`): las divisas/unidades del `registry.json` se
+   (o espera al cron) hasta que `health.json.counts.published` iguale a los símbolos de Yahoo activos del registro (339 desde la activación del tramo 1; el alta de los 99 últimos tarda 2 runs por el cupo de 80 descargas largas). Revisa `health.json.problems.unit_mismatch` (`{símbolo: {registro, yahoo}}`) y `problems.failed` (`{símbolo: motivo}`): las divisas/unidades del `registry.json` se
    escribieron sin acceso a Yahoo; un símbolo cuya divisa real no coincide **no se publica** hasta que se corrige su entrada (`currency`/`unit`).
 7. Cuando esté a tu gusto: **variable de repo `FEED_V2_ENABLED = true`** para que el cron programado empiece a funcionar (también el de `personal-nav.yml`; hasta entonces el cron no hace nada y el lanzamiento manual sí).
 8. **Cuando el sitio esté completo** (`health.json.counts.published` iguala a los símbolos de Yahoo del registro y el cliente ya lee de él): **variable de repo `FEED_V2_INITIALIZED = true`**. A partir de ahí un 404 en

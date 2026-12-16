@@ -139,6 +139,9 @@ def _sitio_de_main(world, tmp_path):
 
     from v2_world import gen
     rows, lists = c.load_registry_doc(REGISTRY)
+    # REQUISITO CAMBIADO (activación del tramo 1, auditorias/FIXES_ACTIVAR_TRAMO1.md): este test mide la activación F6; las 99 filas del tramo 1 (hoy `active`) se
+    # devuelven a `dormant` en los DOS lados, como estaban cuando se hizo F6 (antes: `rows` tal cual). Su propia activación la mide tests/test_activar_tramo1.py.
+    rows = [dict(r, status="dormant") if TRAMO1_LID in (r.get("lists") or {}) else r for r in rows]
     antes = [dict(r, status=ESTADO_EN_MAIN.get(r["symbol"], r["status"])) for r in rows]
     world.decl = {e["symbol"]: e for e in rows}
     world.end = NOW_F6.date()
