@@ -88,7 +88,9 @@ def test_una_jornada_horaria_peticiones_por_run_acotadas_y_sin_tocar_el_limitado
     hot = [e["symbol"] for e in reg if e["kind"] == "yahoo" and e["tier"] == "hot"]
     assert len(hot) == 49
     prev, t = None, NOW
-    for i in range(3):                                                         # alta (cupo de 80 descargas largas por run)
+    # REQUISITO CAMBIADO (activación del tramo 1, auditorias/FIXES_ACTIVAR_TRAMO1.md): con 339 símbolos de Yahoo activos el alta tarda 5 runs (80+80+80+80+19), no 3
+    # (antes: 240 activos). Con 3 el primer run de la jornada seguiría dando de alta los 19 últimos (369 peticiones) y no mediría el régimen. Las aserciones no cambian.
+    for i in range(5):                                                         # alta (cupo de 80 descargas largas por run)
         prev, _ = gen(tmp_path, "alta%d" % i, prev=prev, now=t, registry=reg)
         t += timedelta(hours=21)                                               # que en la jornada no caiga ningún warm de rebote del alta
     per_run = []
