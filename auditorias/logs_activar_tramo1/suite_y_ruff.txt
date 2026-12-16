@@ -1,0 +1,8 @@
+$ python -m pytest -q -p no:cacheprovider   # main d10ca79
+2656 passed, 1 warning in 285.01s (0:04:45)
+
+$ python -m pytest -q -p no:cacheprovider   # rama final
+2671 passed, 1 warning in 336.16s (0:05:36)
+
+$ ruff check --select F scripts tests
+All checks passed!
