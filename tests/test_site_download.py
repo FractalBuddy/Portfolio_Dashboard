@@ -15,6 +15,8 @@ import feed_v2_common as c
 import site_download as sd
 from v2_world import gen
 
+REAL_SLEEP = time.sleep          # el fixture autouse de abajo anula time.sleep (global): las pruebas con hilos usan este
+
 
 class Site:
     """Sirve una carpeta en 127.0.0.1 con fallos inyectables: `rules` = {ruta: función(petición_n) -> None | (código, cuerpo)}."""
@@ -359,3 +361,178 @@ def test_429_sin_retry_after_espera_mas_que_un_fallo_normal(served, monkeypatch)
 def test_la_espera_nunca_pasa_del_tope(monkeypatch):
     monkeypatch.setattr(sd.random, "random", lambda: 1.0)
     assert max(sd.backoff_delay(i, ra, rl) for i in range(20) for ra in (None, 0, 50, sd.RETRY_AFTER_MAX) for rl in (False, True)) <= sd.RETRY_AFTER_MAX
+
+
+# ------------------------------------------------------------------ freno global y concurrencia adaptativa
+class FakeTime:
+    """Reloj y sueño virtuales: sleep() avanza el reloj; ninguna prueba espera de verdad."""
+    def __init__(self):
+        self.t, self.sleeps, self.lock = 1000.0, [], threading.Lock()
+
+    def now(self):
+        with self.lock:
+            return self.t
+
+    def sleep(self, s):
+        with self.lock:
+            self.sleeps.append(s)
+            self.t += s
+
+
+def thr_(workers=8, **kw):
+    ft = FakeTime()
+    return sd.Throttle(workers, clock=ft.now, sleep=ft.sleep, **kw), ft
+
+
+def test_throttle_empieza_en_los_hilos_pedidos_y_baja_a_la_mitad_con_minimo_2():
+    thr, ft = thr_(8)
+    assert thr.limit == 8
+    seen = []
+    for _ in range(4):
+        t = thr.acquire()
+        thr.release(t, ok=False)
+        thr.rate_limited(t, 1)
+        ft.sleep(1)
+        seen.append(thr.limit)
+    assert seen == [4, 2, 2, 2] and sd.MIN_WORKERS == 2
+
+
+def test_throttle_con_menos_de_2_hilos_no_sube_el_minimo():
+    thr, _ = thr_(1)
+    t = thr.acquire()
+    thr.release(t, ok=False)
+    thr.rate_limited(t, 1)
+    assert thr.limit == 1
+
+
+def test_una_rafaga_de_429_de_peticiones_simultaneas_baja_una_sola_vez():
+    thr, _ = thr_(8)
+    ts = [thr.acquire() for _ in range(8)]
+    for t in ts:
+        thr.release(t, ok=False)
+        thr.rate_limited(t, 1)
+    assert thr.limit == 4
+
+
+def test_sube_despacio_sin_pasar_de_los_hilos_pedidos():
+    thr, ft = thr_(8)
+    t = thr.acquire()
+    thr.release(t, ok=False)
+    thr.rate_limited(t, 1)
+    ft.sleep(1)
+    assert thr.limit == 4
+    seen = []
+    for _ in range(sd.GROW_EVERY * 6):
+        thr.release(thr.acquire(), ok=True)
+        seen.append(thr.limit)
+    assert seen[sd.GROW_EVERY - 2] == 4 and seen[sd.GROW_EVERY - 1] == 5          # +1 cada GROW_EVERY éxitos, no antes
+    assert max(seen) == 8 and seen[-1] == 8                                       # nunca por encima de lo pedido
+
+
+def test_un_429_reinicia_la_racha_de_exitos():
+    thr, ft = thr_(8)
+    t = thr.acquire()
+    thr.release(t, ok=False)
+    thr.rate_limited(t, 1)
+    ft.sleep(1)
+    for _ in range(sd.GROW_EVERY - 1):
+        thr.release(thr.acquire(), ok=True)
+    t = thr.acquire()
+    thr.release(t, ok=False)
+    thr.rate_limited(t, 1)
+    ft.sleep(1)
+    thr.release(thr.acquire(), ok=True)
+    assert thr.limit == 2                                                          # 8 -> 4 -> 2 y la racha casi completa se perdió
+
+
+def test_el_freno_es_global_todos_los_hilos_esperan():
+    thr, ft = thr_(8)
+    t = thr.acquire()
+    thr.release(t, ok=False)
+    thr.rate_limited(t, 30)
+    arrived, waited = threading.Barrier(4, timeout=10), []
+
+    def sleep(s):
+        # el reloj solo avanza cuando LOS 4 hilos han llegado a esperar: si alguno pudiera saltarse la pausa, no se completaría la barrera
+        waited.append(s)
+        if arrived.wait() == 0:
+            ft.sleep(s)
+        else:
+            REAL_SLEEP(0.05)
+    thr._sleep = sleep
+    out = []
+    ths = [threading.Thread(target=lambda: out.append(thr.acquire())) for _ in range(4)]
+    [th.start() for th in ths]
+    [th.join(15) for th in ths]
+    assert len(out) == 4 and len(waited) == 4 and all(28 <= w <= 30 for w in waited)
+
+
+def test_con_pausa_ya_pasada_no_se_espera():
+    thr, ft = thr_(8)
+    t = thr.acquire()
+    thr.release(t, ok=False)
+    thr.rate_limited(t, 30)
+    ft.sleep(31)
+    n = len(ft.sleeps)
+    thr.acquire()
+    assert len(ft.sleeps) == n
+
+
+def test_la_pausa_solo_se_alarga_nunca_se_acorta():
+    thr, ft = thr_(8)
+    t = thr.acquire()
+    thr.rate_limited(t, 60)
+    thr.rate_limited(t, 5)
+    thr.release(t, ok=False)
+    thr.acquire()
+    assert ft.sleeps == [60]
+
+
+def test_nunca_hay_mas_peticiones_a_la_vez_que_el_limite():
+    thr = sd.Throttle(3)
+    state = {"now": 0, "max": 0}
+    lock = threading.Lock()
+
+    def work():
+        for _ in range(10):
+            t = thr.acquire()
+            with lock:
+                state["now"] += 1
+                state["max"] = max(state["max"], state["now"])
+            REAL_SLEEP(0.002)
+            with lock:
+                state["now"] -= 1
+            thr.release(t, ok=True)
+    ths = [threading.Thread(target=work) for _ in range(12)]
+    [th.start() for th in ths]
+    [th.join(30) for th in ths]
+    assert state["max"] == 3
+
+
+def test_integracion_un_429_frena_y_reduce_hilos_y_el_sitio_se_baja_completo(served, tmp_path):
+    s, pub = served
+    s.rules["s/AAPL/latest.json"] = lambda n: (429, b"", {"Retry-After": "20"}) if n == 1 else None
+    s.rules["s/EURUSD=X/latest.json"] = lambda n: (429, b"") if n == 1 else None
+    cl = sd.Client(workers=8, sleep=lambda x: None)
+    state, n, size = sd.download(s.url, str(tmp_path / "d"), "full", today=date(2026, 10, 26), client=cl)
+    assert state == "ok" and cl.throttle.limit < 8 and cl.stats()["rate_limited"] == 2
+    assert cl.stats()["pause_s"] >= 20
+
+
+def test_503_con_retry_after_pausa_a_todos_pero_no_recorta_hilos(served):
+    s, _ = served
+    s.rules["s/AAPL/latest.json"] = lambda n: (503, b"", {"Retry-After": "9"}) if n == 1 else None
+    cl = sd.Client(8, sleep=lambda x: None)
+    sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], client=cl)
+    st = cl.stats()
+    assert st["pause_s"] >= 9 and st["workers_final"] == 8 and st["rate_limited"] == 0
+
+
+@pytest.mark.parametrize("rule", [(503, b""), (500, b"")])
+def test_fallos_sin_limite_de_peticiones_no_pausan_a_los_demas(served, rule):
+    s, _ = served
+    s.rules["s/AAPL/latest.json"] = lambda n: rule if n == 1 else None
+    cl = sd.Client(8, sleep=lambda x: None)
+    sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], client=cl)
+    st = cl.stats()
+    assert st["pause_s"] == 0 and st["workers_final"] == 8 and st["retries"] == 1

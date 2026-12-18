@@ -25,6 +25,7 @@ import json
 import os
 import random
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -42,6 +43,9 @@ BACKOFF_MAX = 60.0
 RETRY_AFTER_MAX = 120.0   # tope de lo que obedecemos de Retry-After (s): un servidor no puede dejarnos esperando horas
 TIMEOUT = 30
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+DEFAULT_WORKERS = 8       # hilos con los que empieza la descarga (y el máximo al que vuelve a subir)
+MIN_WORKERS = 2           # la concurrencia adaptativa nunca baja de aquí (salvo que se pidan menos hilos)
+GROW_EVERY = 25           # peticiones correctas seguidas (sin ningún 429) para subir UN hilo
 RETRY_CODES = {408, 425, 429, 500, 502, 503, 504}
 
 
@@ -76,6 +80,104 @@ def _read_limited(resp, limit):
     return raw
 
 
+class Throttle:
+    """Freno global compartido por todos los hilos: pausa común y concurrencia adaptativa.
+
+    * Un 429 (o un 503 con Retry-After) en cualquier hilo fija `pause_until`: NINGÚN hilo empieza una petición hasta que pase. La pausa solo se alarga.
+    * Un 429 baja el límite de peticiones simultáneas a la mitad (mínimo MIN_WORKERS); una ráfaga de 429 de peticiones que ya estaban en vuelo cuenta una vez.
+    * Tras GROW_EVERY peticiones correctas seguidas sin 429 sube UN hilo, hasta los pedidos al empezar.
+    """
+    def __init__(self, workers=DEFAULT_WORKERS, clock=None, sleep=None):
+        self.max = max(1, workers)
+        self.limit = self.start = self.min_limit = self.max
+        self.floor = min(MIN_WORKERS, self.max)
+        self._clock, self._sleep = clock or time.monotonic, sleep or time.sleep
+        self._cond = threading.Condition()
+        self.active = self.streak = 0
+        self.pause_until = self.last_cut = float("-inf")
+        self.rate_limited_n = self.pauses = 0
+        self.pause_s = self.wait_s = 0.0
+
+    def acquire(self):
+        """Espera a que pase la pausa global y a que haya hueco bajo el límite; devuelve el instante en que empieza la petición."""
+        while True:
+            with self._cond:
+                rem = self.pause_until - self._clock()
+                if rem <= 0:
+                    if self.active < self.limit:
+                        self.active += 1
+                        return self._clock()
+                    self._cond.wait(0.25)
+                    continue
+                self.wait_s += rem
+            self._sleep(rem)
+
+    def release(self, started, ok):
+        with self._cond:
+            self.active -= 1
+            if ok:
+                self.streak += 1
+                if self.streak >= GROW_EVERY and self.limit < self.max:
+                    self.limit += 1
+                    self.streak = 0
+            self._cond.notify_all()
+
+    def pause(self, wait):
+        with self._cond:
+            now = self._clock()
+            if now + wait > self.pause_until:
+                self.pause_s += now + wait - max(self.pause_until, now)
+                self.pause_until = now + wait
+                self.pauses += 1
+
+    def rate_limited(self, started, wait):
+        """Un 429 en una petición que empezó en `started`: pausa global de `wait` s y, si es la primera tras el último recorte, la mitad de hilos."""
+        with self._cond:
+            self.rate_limited_n += 1
+            self.streak = 0
+            if started > self.last_cut:
+                self.limit = max(self.floor, self.limit // 2)
+                self.min_limit = min(self.min_limit, self.limit)
+                self.last_cut = self._clock()
+        self.pause(wait)
+
+
+class Client:
+    """Estado compartido de una descarga: el freno global y los contadores. Con `sleep` inyectado (pruebas) el reloj es virtual: cada sueño avanza el reloj."""
+    def __init__(self, workers=DEFAULT_WORKERS, sleep=None):
+        self._skew, self._lock, self._sleep = 0.0, threading.Lock(), sleep
+        self.requests = self.retries = 0
+        self.backoff_s = 0.0
+        self.throttle = Throttle(workers, clock=self.now, sleep=self.sleep)
+
+    def now(self):
+        with self._lock:
+            return time.monotonic() + self._skew
+
+    def sleep(self, seconds):
+        if self._sleep is None:
+            time.sleep(seconds)
+        else:
+            self._sleep(seconds)
+            with self._lock:
+                self._skew += seconds
+
+    def backoff(self, seconds):
+        with self._lock:
+            self.backoff_s += seconds
+        self.sleep(seconds)
+
+    def count(self, requests=0, retries=0):
+        with self._lock:
+            self.requests += requests
+            self.retries += retries
+
+    def stats(self):
+        t = self.throttle
+        return {"requests": self.requests, "retries": self.retries, "rate_limited": t.rate_limited_n, "pause_s": round(t.pause_s, 1),
+                "wait_s": round(t.wait_s + self.backoff_s, 1), "workers_start": t.start, "workers_min": t.min_limit, "workers_final": t.limit}
+
+
 def parse_retry_after(value, now=None):
     """Retry-After en segundos enteros o fecha HTTP -> segundos (0..RETRY_AFTER_MAX), o None si falta o no se entiende (valor de Internet: no se fía)."""
     v = (value or "").strip()
@@ -102,20 +204,28 @@ def backoff_delay(i, retry_after=None, rate_limited=False):
     return d                       # cota: max(1,5 x BACKOFF_MAX, RETRY_AFTER_MAX) = 120 s
 
 
-def http_get(base, rel, limit, sleep=None):
-    """GET base/rel con reintentos. Lanza NotFound (404) o DownloadError. Cada intento lleva un parámetro aleatorio para saltarse cachés."""
+def http_get(base, rel, limit, sleep=None, client=None):
+    """GET base/rel con reintentos y freno global (`client`; sin él, uno propio de un solo hilo). Lanza NotFound (404) o DownloadError.
+    Cada intento lleva un parámetro aleatorio para saltarse cachés."""
+    client = client or Client(1, sleep)
+    thr = client.throttle
     url = "%s/%s" % (base, urllib.parse.quote(rel, safe="/"))
     last = "sin respuesta"
     for i in range(TRIES):
-        retry_after, rate_limited = None, False
+        retry_after, rate_limited, ok, code = None, False, False, None
+        started = thr.acquire()
+        client.count(requests=1, retries=1 if i else 0)
         req = urllib.request.Request("%s?cb=%d" % (url, random.getrandbits(40)), headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"})
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-                return _read_limited(resp, limit)
+                data = _read_limited(resp, limit)
+            ok = True
+            return data
         except urllib.error.HTTPError as e:
             if e.code == 404:
+                ok = True                                   # el servidor responde: no es un fallo de red ni un límite
                 raise NotFound(rel)
-            last = "HTTP %d" % e.code
+            last, code = "HTTP %d" % e.code, e.code
             if e.code not in RETRY_CODES:
                 break
             rate_limited = e.code in (429, 503)
@@ -123,8 +233,15 @@ def http_get(base, rel, limit, sleep=None):
                 retry_after = parse_retry_after(e.headers.get("Retry-After"))
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
             last = type(e).__name__
+        finally:
+            thr.release(started, ok)
         if i < TRIES - 1:
-            (sleep or time.sleep)(backoff_delay(i, retry_after, rate_limited))
+            delay = backoff_delay(i, retry_after, rate_limited)
+            if code == 429:
+                thr.rate_limited(started, delay)            # pausa de TODOS los hilos y la mitad de hilos
+            elif code == 503 and retry_after is not None:
+                thr.pause(delay)                            # 503 con Retry-After: pausa global, sin recortar hilos
+            client.backoff(delay)
     raise DownloadError("%s: %s tras %d intentos" % (rel, last, TRIES))
 
 
@@ -163,11 +280,12 @@ def wanted(files, mode, today):
     return sorted(keep)
 
 
-def fetch_verified(base, rel, meta, dest, sleep=None):
+def fetch_verified(base, rel, meta, dest, sleep=None, client=None):
     """Baja un fichero listado en el manifiesto y comprueba bytes y sha256. Un desajuste se reintenta una vez (borde de CDN con la versión
     anterior) y después es un error."""
+    client = client or Client(1, sleep)
     for attempt in range(2):
-        data = http_get(base, rel, c.MAX_BYTES[c.classify_path(rel)[0]], sleep)
+        data = http_get(base, rel, c.MAX_BYTES[c.classify_path(rel)[0]], client=client)
         if len(data) == meta["bytes"] and hashlib.sha256(data).hexdigest() == meta["sha256"]:
             p = os.path.join(dest, *rel.split("/"))
             os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -175,16 +293,17 @@ def fetch_verified(base, rel, meta, dest, sleep=None):
                 f.write(data)
             return len(data)
         if attempt == 0:
-            (sleep or time.sleep)(2 + random.random())
+            client.backoff(2 + random.random())
     raise DownloadError("%s no coincide con el manifiesto (bytes o sha256)" % rel)
 
 
-def download(base_url, dest, mode="full", workers=16, today=None, sleep=None):
+def download(base_url, dest, mode="full", workers=DEFAULT_WORKERS, today=None, sleep=None, client=None):
     """Devuelve (estado, ficheros, bytes). estado: 'first_run' (404 en manifest.json) o 'ok'. Lanza DownloadError en cualquier otro caso."""
     base = _check_base(base_url)
     today = today or datetime.now(timezone.utc).date()
+    client = client or Client(workers, sleep)
     try:
-        raw = http_get(base, "manifest.json", c.MAX_BYTES["manifest"], sleep)
+        raw = http_get(base, "manifest.json", c.MAX_BYTES["manifest"], client=client)
     except NotFound:
         return "first_run", 0, 0
     files = parse_manifest(raw)
@@ -194,7 +313,7 @@ def download(base_url, dest, mode="full", workers=16, today=None, sleep=None):
     todo = wanted(files, mode, today)
     total = 0
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futs = {pool.submit(fetch_verified, base, rel, files[rel], dest, sleep): rel for rel in todo}
+        futs = {pool.submit(fetch_verified, base, rel, files[rel], dest, None, client): rel for rel in todo}
         try:
             for fut in as_completed(futs):
                 total += fut.result()
@@ -211,7 +330,7 @@ def main(argv=None):
     ap.add_argument("--base-url", required=True, help="URL de la carpeta v2 publicada (sin barra final)")
     ap.add_argument("--dest", required=True)
     ap.add_argument("--mode", choices=("full", "validate"), default="full")
-    ap.add_argument("--workers", type=int, default=16)
+    ap.add_argument("--workers", type=int, default=DEFAULT_WORKERS, help="hilos con los que empieza (baja a la mitad tras un 429 y vuelve a subir)")
     ap.add_argument("--github-env", action="store_true", help="escribe EXPECT_PREV en $GITHUB_ENV")
     a = ap.parse_args(argv)
     t0 = time.monotonic()
