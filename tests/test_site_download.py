@@ -728,3 +728,56 @@ def test_reintento_de_un_run_a_medias_no_repite_lo_ya_bajado(served, tmp_path):
     assert s.hits["manifest.json"] == 2 and s.hits["s/AAPL/d/2024.json"] == 2          # el manifiesto siempre; el que falló, otra vez
     assert all(n == 1 for rel, n in s.hits.items() if rel not in ("manifest.json", "s/AAPL/d/2024.json")), s.hits   # el resto, UNA sola vez entre los dos runs
     assert set(s.hits) == set(_want(pub)) and first
+
+
+# ------------------------------------------------------------------ contadores en el log
+def _line(out):
+    ls = [x for x in out.splitlines() if x.startswith("descarga:")]
+    assert len(ls) == 1, out
+    return dict(kv.split("=", 1) for kv in ls[0][len("descarga:"):].split())
+
+
+def test_el_log_lleva_los_contadores_y_cuadran_con_el_servidor(served, tmp_path, capsys):
+    s, _ = served
+    s.rules["s/AAPL/latest.json"] = lambda n: (429, b"", {"Retry-After": "20"}) if n == 1 else None
+    s.rules["s/GC=F/latest.json"] = lambda n: (500, b"") if n == 1 else None
+    assert sd.main(["--base-url", s.url, "--dest", str(tmp_path / "d"), "--workers", "8"], sleep=lambda x: None) == 0
+    out = capsys.readouterr().out
+    kv = _line(out)
+    assert int(kv["peticiones"]) == sum(s.hits.values()) and int(kv["reintentos"]) == 2 and int(kv["http429"]) == 1
+    assert float(kv["pausa_global_s"]) >= 20 and float(kv["espera_hilos_s"]) >= 20 and kv["reutilizados"] == "0"
+    assert kv["hilos_inicio"] == "8" and 2 <= int(kv["hilos_min"]) < 8 and int(kv["hilos_min"]) <= int(kv["hilos_final"]) <= 8 and float(kv["segundos"]) >= 0
+    assert "::warning::" in out and "429" in out                  # con 429 hay aviso: no hay margen
+
+
+def test_sin_429_el_log_lo_dice(served, tmp_path, capsys):
+    s, _ = served
+    assert sd.main(["--base-url", s.url, "--dest", str(tmp_path / "d")]) == 0
+    out = capsys.readouterr().out
+    kv = _line(out)
+    assert kv["http429"] == "0" and (kv["hilos_inicio"], kv["hilos_min"], kv["hilos_final"]) == ("8", "8", "8") and "::warning::" not in out
+
+
+def test_los_contadores_tambien_salen_cuando_la_descarga_falla(served, tmp_path, capsys):
+    s, _ = served
+    s.rules["s/AAPL/d/2024.json"] = lambda n: (404, b"")
+    assert sd.main(["--base-url", s.url, "--dest", str(tmp_path / "d")], sleep=lambda x: None) == 1
+    out = capsys.readouterr().out
+    assert "::error::" in out and int(_line(out)["peticiones"]) > 1
+
+
+def test_los_reutilizados_salen_en_el_log(served, tmp_path, capsys):
+    s, pub = served
+    _prefill(pub, tmp_path / "d", _want(pub))
+    assert sd.main(["--base-url", s.url, "--dest", str(tmp_path / "d")]) == 0
+    kv = _line(capsys.readouterr().out)
+    assert kv["peticiones"] == "1" and int(kv["reutilizados"]) == len(_want(pub)) - 1
+
+
+def test_el_primer_run_no_imprime_contadores(tmp_path, capsys):
+    s = Site(str(tmp_path / "vacio"))
+    try:
+        assert sd.main(["--base-url", s.url, "--dest", str(tmp_path / "d")]) == 0
+    finally:
+        s.close()
+    assert "descarga:" not in capsys.readouterr().out

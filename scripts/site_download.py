@@ -374,6 +374,17 @@ def download(base_url, dest, mode="full", workers=DEFAULT_WORKERS, today=None, s
     return "ok", len(todo) + 1, total + len(raw)
 
 
+def report(client, seconds):
+    """Contadores de la descarga para el log (el siguiente run dice si hay margen). Con algún 429 emite un ::warning:: (no hay margen)."""
+    st = client.stats()
+    print("descarga: peticiones=%d reintentos=%d http429=%d pausa_global_s=%.1f espera_hilos_s=%.1f reutilizados=%d hilos_inicio=%d hilos_min=%d hilos_final=%d segundos=%.1f" % (
+        st["requests"], st["retries"], st["rate_limited"], st["pause_s"], st["wait_s"], st["reused"], st["workers_start"], st["workers_min"],
+        st["workers_final"], seconds))
+    if st["rate_limited"]:
+        print("::warning::GitHub Pages respondió %d veces 429 al bajar el sitio anterior (pausa global %.0f s, hilos %d -> %d): sin margen, vigilar si el sitio sigue creciendo" % (
+            st["rate_limited"], st["pause_s"], st["workers_start"], st["workers_min"]))
+
+
 def main(argv=None, sleep=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--base-url", required=True, help="URL de la carpeta v2 publicada (sin barra final)")
@@ -384,10 +395,12 @@ def main(argv=None, sleep=None):
     ap.add_argument("--github-env", action="store_true", help="escribe EXPECT_PREV en $GITHUB_ENV")
     a = ap.parse_args(argv)
     t0 = time.monotonic()
+    client = Client(a.workers, sleep, a.budget)
     try:
-        state, n, size = download(a.base_url, a.dest, a.mode, a.workers, client=Client(a.workers, sleep, a.budget))
+        state, n, size = download(a.base_url, a.dest, a.mode, a.workers, client=client)
     except DownloadError as e:
         print("::error::no se pudo bajar el sitio anterior: %s" % str(e).replace("\n", " ")[:300])
+        report(client, time.monotonic() - t0)
         print("No se publica a ciegas: un fallo de descarga no es un primer run (BE-06).")
         return 1
     expect = state == "ok"
@@ -401,6 +414,7 @@ def main(argv=None, sleep=None):
         print("::notice::sin sitio anterior (HTTP 404 en manifest.json): primer run")
     else:
         print("sitio anterior: %d ficheros, %d bytes, %.1f s (modo %s)" % (n, size, time.monotonic() - t0, a.mode))
+        report(client, time.monotonic() - t0)
     env = os.environ.get("GITHUB_ENV")
     if a.github_env and env:
         with open(env, "a", encoding="utf-8") as f:
