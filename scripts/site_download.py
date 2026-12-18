@@ -11,6 +11,11 @@ lo que le pase `fetch`).
 FAIL-CLOSED (BE-06): la ÚNICA situación que se trata como «primer run» es un 404 en manifest.json. Cualquier otro fallo (red, 5xx tras reintentos,
 JSON inválido, un fichero listado que da 404, tamaño o sha256 distintos de los del manifiesto) termina con código 1 y NO se publica a ciegas.
 
+RITMO (no saturar GitHub Pages): empieza con 8 hilos; un 429 (o un 503 con Retry-After) en cualquier hilo pausa a TODOS hasta pasada la espera (Retry-After en
+segundos o fecha HTTP, tope 120 s; sin él, exponencial con aleatoriedad), y un 429 baja los hilos a la mitad (mínimo 2); sin 429 vuelve a subir de uno en uno.
+6 intentos por fichero, con presupuesto de tiempo por fichero (240 s) y por descarga (360 s, --budget): agotado es un error claro (BE-06, no se publica). Un
+fichero que ya está en --dest con la longitud y el sha256 del manifiesto no se vuelve a bajar. Al final imprime los contadores (línea `descarga: ...`).
+
 Con --github-env escribe `EXPECT_PREV=true|false` en $GITHUB_ENV para que el validador sepa si debe exigir un sitio anterior.
 
 Variable de entorno FEED_V2_INITIALIZED (la variable de repo del mismo nombre, que el dueño pone a `true` cuando confirma que el sitio está completo): con
