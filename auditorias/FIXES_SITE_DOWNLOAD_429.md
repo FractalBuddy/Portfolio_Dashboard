@@ -58,7 +58,7 @@ El script del experimento no se ha commiteado (está en el scratchpad de la sesi
 
 ## 4. Pruebas
 
-`tests/test_site_download.py`: 51 → 105 pruebas; servidor local simulado con 429 con/sin `Retry-After` (segundos y fecha), 503, 500, mezcla con éxitos, 404 (sigue
+`tests/test_site_download.py`: 42 → 104 pruebas; servidor local simulado con 429 con/sin `Retry-After` (segundos y fecha), 503, 500, mezcla con éxitos, 404 (sigue
 siendo «sitio inconsistente»), sha256 y tamaño distintos. `ruff check --select F scripts tests`: verde. `pytest` completo: **2 733 passed** (6 min 13 s).
 Barrido de privacidad del diff (ISIN, ids de ficha, URL/claves de Supabase, tokens): sin coincidencias.
 
