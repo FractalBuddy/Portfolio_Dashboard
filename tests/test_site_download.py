@@ -631,3 +631,100 @@ def test_con_el_presupuesto_total_gastado_un_fichero_nuevo_ni_se_pide(served):
     with pytest.raises(sd.DownloadError) as e:
         sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], client=cl)
     assert "presupuesto total" in str(e.value) and "s/AAPL/latest.json" not in s.hits
+
+
+# ------------------------------------------------------------------ no volver a bajar lo que ya está en dest y coincide con el manifiesto
+V2 = {"manifest_root", "manifest_shard"}
+
+
+def _want(pub):
+    return [r for r in listing(pub) if c.classify_path(r)[0] not in V2]
+
+
+def _prefill(pub, dest, rels):
+    for rel in rels:
+        if rel != "manifest.json":
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            (dest / rel).write_bytes((pub / rel).read_bytes())
+
+
+def test_un_dest_ya_completo_solo_pide_el_manifest(served, tmp_path):
+    s, pub = served
+    want = _want(pub)
+    _prefill(pub, tmp_path / "dest", want)
+    cl = sd.Client(4, sleep=lambda x: None)
+    state, n, size = sd.download(s.url, str(tmp_path / "dest"), "full", today=date(2026, 10, 26), client=cl)
+    assert state == "ok" and n == len(want) and size == sum(os.path.getsize(pub / r) for r in want)
+    assert s.hits == {"manifest.json": 1} and cl.stats()["reused"] == len(want) - 1 and cl.stats()["requests"] == 1
+
+
+def test_el_manifest_se_baja_siempre_aunque_este_en_dest(served, tmp_path):
+    s, pub = served
+    (tmp_path / "dest").mkdir()
+    (tmp_path / "dest" / "manifest.json").write_bytes(b"viejo")
+    dl(s, tmp_path)
+    assert (tmp_path / "dest" / "manifest.json").read_bytes() == (pub / "manifest.json").read_bytes()
+
+
+@pytest.mark.parametrize("damage", ["otro_contenido_mismo_tamano", "mas_corto", "mas_largo", "vacio"])
+def test_un_fichero_presente_que_no_coincide_se_vuelve_a_bajar(served, tmp_path, damage):
+    s, pub = served
+    rel = "s/AAPL/d/2024.json"
+    good = (pub / rel).read_bytes()
+    bad = {"otro_contenido_mismo_tamano": good.replace(b"1", b"2", 1) if b"1" in good else b"x" * len(good), "mas_corto": good[:-1], "mas_largo": good + b" ", "vacio": b""}[damage]
+    assert bad != good
+    (tmp_path / "dest" / "s/AAPL/d").mkdir(parents=True)
+    (tmp_path / "dest" / rel).write_bytes(bad)
+    dl(s, tmp_path)
+    assert s.hits[rel] == 1 and (tmp_path / "dest" / rel).read_bytes() == good
+
+
+def test_la_reutilizacion_no_se_fia_del_servidor_pero_si_de_la_verificacion(served, tmp_path):
+    """Presente y válido: no se pide (aunque el servidor ahora sirviera basura). Presente y NO válido + servidor con basura: error."""
+    s, pub = served
+    rel = "s/AAPL/latest.json"
+    _prefill(pub, tmp_path / "dest", [rel])
+    s.rules[rel] = lambda n: (200, b'{"basura":1}')
+    assert dl(s, tmp_path)[0] == "ok" and rel not in s.hits
+    (tmp_path / "dest" / rel).write_bytes(b"corrupto")
+    with pytest.raises(sd.DownloadError):
+        dl(s, tmp_path)
+
+
+def test_un_enlace_simbolico_en_dest_no_se_reutiliza_ni_se_sigue(served, tmp_path):
+    s, pub = served
+    rel = "s/AAPL/latest.json"
+    good = (pub / rel).read_bytes()
+    # contenido válido detrás de un enlace cuya RUTA mide exactamente lo que el manifiesto dice del fichero (lstat da el tamaño de la ruta del
+    # enlace): solo la comprobación de «fichero normal» lo distingue de uno bueno
+    extra, parts = len(good) - len(str(tmp_path)), []
+    assert extra >= 2
+    while extra:
+        seg = min(extra, 101)
+        if extra - seg == 1:
+            seg -= 1
+        parts.append("x" * (seg - 1))
+        extra -= seg
+    outside = tmp_path.joinpath(*parts)
+    assert len(str(outside)) == len(good)
+    outside.parent.mkdir(parents=True, exist_ok=True)
+    outside.write_bytes(good)
+    (tmp_path / "dest" / "s/AAPL").mkdir(parents=True)
+    os.symlink(outside, tmp_path / "dest" / rel)
+    dl(s, tmp_path)
+    p = tmp_path / "dest" / rel
+    assert s.hits[rel] == 1 and not p.is_symlink() and p.read_bytes() == good
+    assert outside.read_bytes() == good
+
+
+def test_reintento_de_un_run_a_medias_no_repite_lo_ya_bajado(served, tmp_path):
+    s, pub = served
+    s.rules["s/AAPL/d/2024.json"] = lambda n: (404, b"")
+    with pytest.raises(sd.DownloadError):
+        sd.download(s.url, str(tmp_path / "dest"), "full", workers=1, today=date(2026, 10, 26), sleep=lambda x: None)
+    first = dict(s.hits)
+    s.rules.clear()
+    assert dl(s, tmp_path)[0] == "ok"
+    assert s.hits["manifest.json"] == 2 and s.hits["s/AAPL/d/2024.json"] == 2          # el manifiesto siempre; el que falló, otra vez
+    assert all(n == 1 for rel, n in s.hits.items() if rel not in ("manifest.json", "s/AAPL/d/2024.json")), s.hits   # el resto, UNA sola vez entre los dos runs
+    assert set(s.hits) == set(_want(pub)) and first

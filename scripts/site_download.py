@@ -24,6 +24,7 @@ import io
 import json
 import os
 import random
+import stat
 import sys
 import threading
 import time
@@ -157,7 +158,7 @@ class Client:
     """Estado compartido de una descarga: el freno global y los contadores. Con `sleep` inyectado (pruebas) el reloj es virtual: cada sueño avanza el reloj."""
     def __init__(self, workers=DEFAULT_WORKERS, sleep=None, total_budget=TOTAL_BUDGET, file_budget=FILE_BUDGET):
         self._skew, self._lock, self._sleep = 0.0, threading.Lock(), sleep
-        self.requests = self.retries = 0
+        self.requests = self.retries = self.reused = 0
         self.backoff_s = 0.0
         self.total_budget, self.file_budget = total_budget, file_budget
         self.throttle = Throttle(workers, clock=self.now, sleep=self.sleep)
@@ -188,14 +189,15 @@ class Client:
             self.backoff_s += seconds
         self.sleep(seconds)
 
-    def count(self, requests=0, retries=0):
+    def count(self, requests=0, retries=0, reused=0):
         with self._lock:
             self.requests += requests
             self.retries += retries
+            self.reused += reused
 
     def stats(self):
         t = self.throttle
-        return {"requests": self.requests, "retries": self.retries, "rate_limited": t.rate_limited_n, "pause_s": round(t.pause_s, 1),
+        return {"requests": self.requests, "retries": self.retries, "reused": self.reused, "rate_limited": t.rate_limited_n, "pause_s": round(t.pause_s, 1),
                 "wait_s": round(t.wait_s + self.backoff_s, 1), "workers_start": t.start, "workers_min": t.min_limit, "workers_final": t.limit}
 
 
@@ -304,15 +306,34 @@ def wanted(files, mode, today):
     return sorted(keep)
 
 
+def _already_there(path, meta):
+    """¿Hay ya en `path` un fichero normal (no un enlace) con la longitud Y el sha256 del manifiesto? Entonces no hace falta volver a bajarlo: la
+    comprobación es la misma que la de una descarga nueva, solo que contra el disco."""
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size != meta["bytes"]:
+            return False
+        with open(path, "rb") as f:
+            data = f.read(meta["bytes"] + 1)
+    except OSError:
+        return False
+    return len(data) == meta["bytes"] and hashlib.sha256(data).hexdigest() == meta["sha256"]
+
+
 def fetch_verified(base, rel, meta, dest, sleep=None, client=None):
     """Baja un fichero listado en el manifiesto y comprueba bytes y sha256. Un desajuste se reintenta una vez (borde de CDN con la versión
     anterior) y después es un error."""
     client = client or Client(1, sleep)
+    p = os.path.join(dest, *rel.split("/"))
+    if _already_there(p, meta):
+        client.count(reused=1)
+        return meta["bytes"]
     for attempt in range(2):
         data = http_get(base, rel, c.MAX_BYTES[c.classify_path(rel)[0]], client=client)
         if len(data) == meta["bytes"] and hashlib.sha256(data).hexdigest() == meta["sha256"]:
-            p = os.path.join(dest, *rel.split("/"))
             os.makedirs(os.path.dirname(p), exist_ok=True)
+            if os.path.islink(p):
+                os.remove(p)                                # nunca escribir a través de un enlace
             with open(p, "wb") as f:
                 f.write(data)
             return len(data)
