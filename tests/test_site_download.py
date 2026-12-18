@@ -536,3 +536,98 @@ def test_fallos_sin_limite_de_peticiones_no_pausan_a_los_demas(served, rule):
     sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], client=cl)
     st = cl.stats()
     assert st["pause_s"] == 0 and st["workers_final"] == 8 and st["retries"] == 1
+
+
+# ------------------------------------------------------------------ más reintentos y presupuesto de tiempo (BE-06 se mantiene)
+def test_seis_intentos_por_defecto_y_el_sexto_cuenta(served):
+    s, _ = served
+    assert sd.TRIES == 6
+    s.rules["s/AAPL/latest.json"] = lambda n: (500, b"") if n < sd.TRIES else None
+    assert sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], lambda x: None) and s.hits["s/AAPL/latest.json"] == sd.TRIES
+
+
+def test_agotados_los_intentos_error_claro(served):
+    s, _ = served
+    s.rules["s/AAPL/latest.json"] = lambda n: (500, b"")
+    with pytest.raises(sd.DownloadError) as e:
+        sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], lambda x: None)
+    assert "tras %d intentos" % sd.TRIES in str(e.value) and s.hits["s/AAPL/latest.json"] == sd.TRIES
+
+
+def test_presupuesto_por_fichero_agotado_es_error_claro_y_no_sigue_pidiendo(served):
+    s, _ = served
+    s.rules["s/AAPL/latest.json"] = lambda n: (429, b"", {"Retry-After": "60"})
+    cl = sd.Client(1, sleep=lambda x: None, file_budget=100)
+    with pytest.raises(sd.DownloadError) as e:
+        sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], client=cl)
+    assert "presupuesto de tiempo por fichero" in str(e.value) and "s/AAPL/latest.json" in str(e.value)
+    assert s.hits["s/AAPL/latest.json"] == 2                                  # 1.º intento + espera 60 + 2.º intento; otra espera de 60 pasaría de 100 s
+
+
+def test_presupuesto_total_agotado_es_error_claro(served):
+    s, _ = served
+    s.rules["s/AAPL/latest.json"] = lambda n: (429, b"", {"Retry-After": "60"})
+    cl = sd.Client(1, sleep=lambda x: None, file_budget=10_000, total_budget=100)
+    with pytest.raises(sd.DownloadError) as e:
+        sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], client=cl)
+    assert "presupuesto total" in str(e.value) and s.hits["s/AAPL/latest.json"] == 2
+
+
+def test_el_presupuesto_total_es_de_toda_la_descarga_no_de_cada_fichero(served, tmp_path):
+    s, _ = served
+    for rel in ("s/AAPL/latest.json", "s/^GSPC/latest.json", "s/GC=F/latest.json"):
+        s.rules[rel] = lambda n: (429, b"", {"Retry-After": "40"}) if n == 1 else None          # cada uno por separado cabe; entre todos no
+    cl = sd.Client(1, sleep=lambda x: None, total_budget=60)
+    with pytest.raises(sd.DownloadError) as e:
+        sd.download(s.url, str(tmp_path / "d"), "full", today=date(2026, 10, 26), client=cl)
+    assert "presupuesto total" in str(e.value)
+
+
+def test_con_presupuesto_de_sobra_el_mismo_escenario_baja_el_sitio(served, tmp_path):
+    s, _ = served
+    for rel in ("s/AAPL/latest.json", "s/^GSPC/latest.json", "s/GC=F/latest.json"):
+        s.rules[rel] = lambda n: (429, b"", {"Retry-After": "40"}) if n == 1 else None
+    cl = sd.Client(1, sleep=lambda x: None, total_budget=600)
+    assert sd.download(s.url, str(tmp_path / "d"), "full", today=date(2026, 10, 26), client=cl)[0] == "ok"
+
+
+def test_presupuestos_por_defecto_caben_en_el_job_fetch():
+    # fetch tiene timeout-minutes: 25 y el run puede usar 17 min (V2_HARD_BUDGET_SECONDS): la descarga no puede pasar de ~6 min
+    assert sd.TOTAL_BUDGET <= 6 * 60 and sd.FILE_BUDGET > sd.RETRY_AFTER_MAX
+
+
+def test_aborto_los_hilos_en_espera_salen_con_error():
+    thr, _ = thr_(2)
+    thr.abort("otro fichero ya falló")
+    with pytest.raises(sd.DownloadError) as e:
+        thr.acquire()
+    assert "otro fichero ya falló" in str(e.value)
+
+
+def test_un_fallo_en_la_descarga_aborta_el_freno(served, tmp_path):
+    s, _ = served
+    s.rules["s/AAPL/d/2024.json"] = lambda n: (404, b"")
+    cl = sd.Client(4, sleep=lambda x: None)
+    with pytest.raises(sd.DownloadError):
+        sd.download(s.url, str(tmp_path / "d"), "full", today=date(2026, 10, 26), client=cl)
+    with pytest.raises(sd.DownloadError):
+        cl.throttle.acquire()
+
+
+def test_cli_presupuesto_agotado_sale_con_1_y_no_publica(served, tmp_path, monkeypatch, capsys):
+    s, _ = served
+    s.rules["manifest.json"] = lambda n: (429, b"", {"Retry-After": "60"})
+    env = tmp_path / "env"
+    monkeypatch.setenv("GITHUB_ENV", str(env))
+    rc = sd.main(["--base-url", s.url, "--dest", str(tmp_path / "d"), "--github-env", "--budget", "100"], sleep=lambda x: None)
+    out = capsys.readouterr().out
+    assert rc == 1 and "::error::" in out and "presupuesto" in out and "no se publica a ciegas" in out.lower() and not env.exists()
+
+
+def test_con_el_presupuesto_total_gastado_un_fichero_nuevo_ni_se_pide(served):
+    s, _ = served
+    cl = sd.Client(1, sleep=lambda x: None, total_budget=50)
+    cl.sleep(60)                                                   # otros hilos ya gastaron el presupuesto
+    with pytest.raises(sd.DownloadError) as e:
+        sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], client=cl)
+    assert "presupuesto total" in str(e.value) and "s/AAPL/latest.json" not in s.hits

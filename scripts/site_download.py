@@ -36,13 +36,15 @@ from datetime import datetime, timezone
 import feed_v2_common as c
 
 USER_AGENT = "portfolio-feed-v2-ci/1.0 (+https://github.com)"
-TRIES = 4
+TRIES = 6
 BACKOFF = 1.5             # base de la espera exponencial entre reintentos de un fallo normal (s)
 RATE_BACKOFF = 5.0        # idem para 429/503 (límite de peticiones): los limitadores de Pages se miden en decenas de segundos, no en décimas
 BACKOFF_MAX = 60.0
 RETRY_AFTER_MAX = 120.0   # tope de lo que obedecemos de Retry-After (s): un servidor no puede dejarnos esperando horas
 TIMEOUT = 30
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+FILE_BUDGET = 240         # s: tiempo máximo (peticiones + esperas) de UN fichero; debe caber al menos una espera de Retry-After máxima más un intento
+TOTAL_BUDGET = 360        # s: tiempo máximo de TODA la descarga (el job fetch tiene 25 min y el run usa hasta 17: la descarga no puede comerse el resto)
 DEFAULT_WORKERS = 8       # hilos con los que empieza la descarga (y el máximo al que vuelve a subir)
 MIN_WORKERS = 2           # la concurrencia adaptativa nunca baja de aquí (salvo que se pidan menos hilos)
 GROW_EVERY = 25           # peticiones correctas seguidas (sin ningún 429) para subir UN hilo
@@ -96,12 +98,15 @@ class Throttle:
         self.active = self.streak = 0
         self.pause_until = self.last_cut = float("-inf")
         self.rate_limited_n = self.pauses = 0
+        self.aborted = None
         self.pause_s = self.wait_s = 0.0
 
     def acquire(self):
         """Espera a que pase la pausa global y a que haya hueco bajo el límite; devuelve el instante en que empieza la petición."""
         while True:
             with self._cond:
+                if self.aborted:
+                    raise DownloadError("descarga abortada: %s" % self.aborted)
                 rem = self.pause_until - self._clock()
                 if rem <= 0:
                     if self.active < self.limit:
@@ -111,6 +116,12 @@ class Throttle:
                     continue
                 self.wait_s += rem
             self._sleep(rem)
+
+    def abort(self, why):
+        """Otro hilo ya falló: los que estén esperando (pausa o hueco) o vayan a empezar una petición salen con error en vez de seguir pidiendo."""
+        with self._cond:
+            self.aborted = self.aborted or why
+            self._cond.notify_all()
 
     def release(self, started, ok):
         with self._cond:
@@ -144,11 +155,21 @@ class Throttle:
 
 class Client:
     """Estado compartido de una descarga: el freno global y los contadores. Con `sleep` inyectado (pruebas) el reloj es virtual: cada sueño avanza el reloj."""
-    def __init__(self, workers=DEFAULT_WORKERS, sleep=None):
+    def __init__(self, workers=DEFAULT_WORKERS, sleep=None, total_budget=TOTAL_BUDGET, file_budget=FILE_BUDGET):
         self._skew, self._lock, self._sleep = 0.0, threading.Lock(), sleep
         self.requests = self.retries = 0
         self.backoff_s = 0.0
+        self.total_budget, self.file_budget = total_budget, file_budget
         self.throttle = Throttle(workers, clock=self.now, sleep=self.sleep)
+        self.started = self.now()
+
+    def check_budget(self, rel, file_started, delay, attempts, last):
+        """Error claro si esperar `delay` s más agotaría el presupuesto de la descarga entera o el de este fichero."""
+        now = self.now()
+        if now + delay - self.started > self.total_budget:
+            raise DownloadError("%s: presupuesto total de la descarga agotado (%d s; último fallo: %s, %d intentos)" % (rel, self.total_budget, last, attempts))
+        if now + delay - file_started > self.file_budget:
+            raise DownloadError("%s: presupuesto de tiempo por fichero agotado (%d s; último fallo: %s, %d intentos)" % (rel, self.file_budget, last, attempts))
 
     def now(self):
         with self._lock:
@@ -211,8 +232,10 @@ def http_get(base, rel, limit, sleep=None, client=None):
     thr = client.throttle
     url = "%s/%s" % (base, urllib.parse.quote(rel, safe="/"))
     last = "sin respuesta"
+    file_started = client.now()
     for i in range(TRIES):
         retry_after, rate_limited, ok, code = None, False, False, None
+        client.check_budget(rel, file_started, 0, i, last)
         started = thr.acquire()
         client.count(requests=1, retries=1 if i else 0)
         req = urllib.request.Request("%s?cb=%d" % (url, random.getrandbits(40)), headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"})
@@ -237,6 +260,7 @@ def http_get(base, rel, limit, sleep=None, client=None):
             thr.release(started, ok)
         if i < TRIES - 1:
             delay = backoff_delay(i, retry_after, rate_limited)
+            client.check_budget(rel, file_started, delay, i + 1, last)
             if code == 429:
                 thr.rate_limited(started, delay)            # pausa de TODOS los hilos y la mitad de hilos
             elif code == 503 and retry_after is not None:
@@ -312,30 +336,35 @@ def download(base_url, dest, mode="full", workers=DEFAULT_WORKERS, today=None, s
         f.write(raw)
     todo = wanted(files, mode, today)
     total = 0
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+    failed = True
+    with ThreadPoolExecutor(max_workers=client.throttle.max) as pool:
         futs = {pool.submit(fetch_verified, base, rel, files[rel], dest, None, client): rel for rel in todo}
         try:
             for fut in as_completed(futs):
                 total += fut.result()
+            failed = False
         except NotFound as e:
             raise DownloadError("%s figura en el manifiesto pero da 404: sitio inconsistente" % e)
         finally:
+            if failed:
+                client.throttle.abort("otro fichero ya falló")
             for f in futs:
                 f.cancel()
     return "ok", len(todo) + 1, total + len(raw)
 
 
-def main(argv=None):
+def main(argv=None, sleep=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--base-url", required=True, help="URL de la carpeta v2 publicada (sin barra final)")
     ap.add_argument("--dest", required=True)
     ap.add_argument("--mode", choices=("full", "validate"), default="full")
     ap.add_argument("--workers", type=int, default=DEFAULT_WORKERS, help="hilos con los que empieza (baja a la mitad tras un 429 y vuelve a subir)")
+    ap.add_argument("--budget", type=int, default=TOTAL_BUDGET, help="segundos máximos de toda la descarga, esperas incluidas (por defecto %d)" % TOTAL_BUDGET)
     ap.add_argument("--github-env", action="store_true", help="escribe EXPECT_PREV en $GITHUB_ENV")
     a = ap.parse_args(argv)
     t0 = time.monotonic()
     try:
-        state, n, size = download(a.base_url, a.dest, a.mode, a.workers)
+        state, n, size = download(a.base_url, a.dest, a.mode, a.workers, client=Client(a.workers, sleep, a.budget))
     except DownloadError as e:
         print("::error::no se pudo bajar el sitio anterior: %s" % str(e).replace("\n", " ")[:300])
         print("No se publica a ciegas: un fallo de descarga no es un primer run (BE-06).")
