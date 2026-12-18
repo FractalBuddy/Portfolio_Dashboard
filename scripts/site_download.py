@@ -18,6 +18,7 @@ ella a `true`, un 404 en manifest.json ya NO es «primer run» sino un fallo (c�
 """
 import argparse
 import gzip
+import email.utils
 import hashlib
 import io
 import json
@@ -35,7 +36,10 @@ import feed_v2_common as c
 
 USER_AGENT = "portfolio-feed-v2-ci/1.0 (+https://github.com)"
 TRIES = 4
-BACKOFF = 1.5
+BACKOFF = 1.5             # base de la espera exponencial entre reintentos de un fallo normal (s)
+RATE_BACKOFF = 5.0        # idem para 429/503 (límite de peticiones): los limitadores de Pages se miden en decenas de segundos, no en décimas
+BACKOFF_MAX = 60.0
+RETRY_AFTER_MAX = 120.0   # tope de lo que obedecemos de Retry-After (s): un servidor no puede dejarnos esperando horas
 TIMEOUT = 30
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 RETRY_CODES = {408, 425, 429, 500, 502, 503, 504}
@@ -72,11 +76,38 @@ def _read_limited(resp, limit):
     return raw
 
 
+def parse_retry_after(value, now=None):
+    """Retry-After en segundos enteros o fecha HTTP -> segundos (0..RETRY_AFTER_MAX), o None si falta o no se entiende (valor de Internet: no se fía)."""
+    v = (value or "").strip()
+    if not v:
+        return None
+    if v.isascii() and v.isdigit():
+        return float(min(int(v), RETRY_AFTER_MAX))
+    try:
+        when = email.utils.parsedate_to_datetime(v)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0.0, min((when - (now or datetime.now(timezone.utc))).total_seconds(), RETRY_AFTER_MAX))
+
+
+def backoff_delay(i, retry_after=None, rate_limited=False):
+    """Espera antes del reintento i+1: exponencial con aleatoriedad (0,5x-1,5x) y, si el servidor pidió más con Retry-After, nunca menos que eso."""
+    d = min(BACKOFF_MAX, (RATE_BACKOFF if rate_limited else BACKOFF) * 2 ** i) * (0.5 + random.random())
+    if retry_after is not None:
+        d = max(d, retry_after)
+    return d                       # cota: max(1,5 x BACKOFF_MAX, RETRY_AFTER_MAX) = 120 s
+
+
 def http_get(base, rel, limit, sleep=None):
     """GET base/rel con reintentos. Lanza NotFound (404) o DownloadError. Cada intento lleva un parámetro aleatorio para saltarse cachés."""
     url = "%s/%s" % (base, urllib.parse.quote(rel, safe="/"))
     last = "sin respuesta"
     for i in range(TRIES):
+        retry_after, rate_limited = None, False
         req = urllib.request.Request("%s?cb=%d" % (url, random.getrandbits(40)), headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"})
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
@@ -87,10 +118,13 @@ def http_get(base, rel, limit, sleep=None):
             last = "HTTP %d" % e.code
             if e.code not in RETRY_CODES:
                 break
+            rate_limited = e.code in (429, 503)
+            if rate_limited:
+                retry_after = parse_retry_after(e.headers.get("Retry-After"))
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
             last = type(e).__name__
         if i < TRIES - 1:
-            (sleep or time.sleep)(BACKOFF * (2 ** i) + random.random())
+            (sleep or time.sleep)(backoff_delay(i, retry_after, rate_limited))
     raise DownloadError("%s: %s tras %d intentos" % (rel, last, TRIES))
 
 

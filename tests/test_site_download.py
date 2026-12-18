@@ -1,10 +1,12 @@
 """Feed v2: descarga del sitio publicado anteriormente (BE-06, fail-closed). Servidor HTTP local; ninguna petición real."""
+import email.utils
 import gzip
 import hashlib
 import json
 import os
 import threading
-from datetime import date
+import time
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -33,8 +35,10 @@ class Site:
                 rule = outer.rules.get(rel)
                 forced = rule(n) if rule else None
                 if forced:
-                    code, body = forced
+                    code, body = forced[0], forced[1]
                     self.send_response(code)
+                    for k, v in (forced[2] if len(forced) > 2 else {}).items():
+                        self.send_header(k, v)
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     self.wfile.write(body)
@@ -284,3 +288,74 @@ def test_el_manifest_descargado_alimenta_al_validador(served, tmp_path):
     assert errs == []
     assert hashlib.sha256((tmp_path / "dest" / "manifest.json").read_bytes()).hexdigest() == hashlib.sha256((pub / "manifest.json").read_bytes()).hexdigest()
     json.loads((tmp_path / "dest" / "manifest.json").read_text())
+
+
+# ------------------------------------------------------------------ 429/503: Retry-After y espera exponencial con aleatoriedad
+@pytest.mark.parametrize("value,want", [("5", 5), ("0", 0), ("  7 ", 7), ("120", 120), ("9999", sd.RETRY_AFTER_MAX), ("99999999999999999999", sd.RETRY_AFTER_MAX)])
+def test_retry_after_en_segundos(value, want):
+    assert sd.parse_retry_after(value) == want
+
+
+def test_retry_after_fecha_http():
+    now = datetime(2026, 12, 18, 10, 0, 0, tzinfo=timezone.utc)
+    assert sd.parse_retry_after(email.utils.format_datetime(now + timedelta(seconds=30), usegmt=True), now=now) == 30
+    assert sd.parse_retry_after(email.utils.format_datetime(now - timedelta(seconds=30), usegmt=True), now=now) == 0            # fecha pasada
+    assert sd.parse_retry_after(email.utils.format_datetime(now + timedelta(hours=5), usegmt=True), now=now) == sd.RETRY_AFTER_MAX
+
+
+@pytest.mark.parametrize("value", [None, "", "abc", "-5", "1.5", "nan", "inf", "1e3", "Wed, 99 Foo 2026 99:99:99 GMT", "５"])
+def test_retry_after_ilegible_se_ignora(value):
+    assert sd.parse_retry_after(value) is None
+
+
+@pytest.mark.parametrize("code", [429, 503])
+def test_retry_after_en_segundos_se_respeta(served, code):
+    s, _ = served
+    s.rules["s/AAPL/latest.json"] = lambda n: (code, b"", {"Retry-After": "7"}) if n == 1 else None
+    waits = []
+    assert sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], waits.append)
+    assert len(waits) == 1 and waits[0] >= 7
+
+
+def test_retry_after_fecha_http_se_respeta(served):
+    s, _ = served
+    when = email.utils.formatdate(time.time() + 30, usegmt=True)
+    s.rules["s/AAPL/latest.json"] = lambda n: (429, b"", {"Retry-After": when}) if n == 1 else None
+    waits = []
+    sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], waits.append)
+    assert 25 <= waits[0] <= sd.RETRY_AFTER_MAX
+
+
+def test_retry_after_enorme_se_topa(served):
+    s, _ = served
+    s.rules["s/AAPL/latest.json"] = lambda n: (429, b"", {"Retry-After": "100000"}) if n == 1 else None
+    waits = []
+    sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], waits.append)
+    assert waits == [sd.RETRY_AFTER_MAX]
+
+
+def test_espera_exponencial_con_aleatoriedad(served, monkeypatch):
+    s, _ = served
+    s.rules["s/AAPL/latest.json"] = lambda n: (500, b"") if n <= 3 else None
+    out = {}
+    for name, r in (("min", 0.0), ("max", 1.0)):
+        monkeypatch.setattr(sd.random, "random", lambda r=r: r)
+        out[name] = []
+        s.hits.clear()
+        sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], out[name].append)
+    assert out["min"] == [sd.BACKOFF * 2 ** i * 0.5 for i in range(3)]
+    assert out["max"] == [sd.BACKOFF * 2 ** i * 1.5 for i in range(3)]
+
+
+def test_429_sin_retry_after_espera_mas_que_un_fallo_normal(served, monkeypatch):
+    s, _ = served
+    monkeypatch.setattr(sd.random, "random", lambda: 0.5)
+    s.rules["s/AAPL/latest.json"] = lambda n: (429, b"") if n <= 2 else None
+    waits = []
+    sd.http_get(s.url, "s/AAPL/latest.json", c.MAX_BYTES["latest"], waits.append)
+    assert waits == [sd.RATE_BACKOFF * 2 ** i for i in range(2)] and sd.RATE_BACKOFF > sd.BACKOFF
+
+
+def test_la_espera_nunca_pasa_del_tope(monkeypatch):
+    monkeypatch.setattr(sd.random, "random", lambda: 1.0)
+    assert max(sd.backoff_delay(i, ra, rl) for i in range(20) for ra in (None, 0, 50, sd.RETRY_AFTER_MAX) for rl in (False, True)) <= sd.RETRY_AFTER_MAX
