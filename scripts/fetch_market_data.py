@@ -354,6 +354,124 @@ def yf_history(symbol, tries=3, **kw):
     return hist
 
 
+# --- Eficiencia sin cambiar datos (FIXES_FETCH_FASE1) -----------------------------------------------------------------------------------
+# AX-06. Antes del primer history() de cada símbolo, yfinance pide `chart?range=1d` SOLO para saber su zona horaria, salvo que ya la tenga
+# en su caché local (`tkr-tz.db`). En un runner nuevo esa caché está vacía: +1 petición por símbolo y run, sin ningún dato a cambio. Con la
+# variable YF_CACHE_DIR los workflows apuntan las cachés de yfinance a una carpeta de ${{ runner.temp }} y conservan entre runs SOLO
+# `tkr-tz.db` (símbolo -> zona IANA de símbolos públicos; nunca cookies.db ni isin-tkr.db). yfinance valida la zona leída
+# (utils.is_valid_timezone) y, si no vale, la vuelve a pedir; una base ilegible se borra aquí antes de usarla (= runner nuevo, lo de siempre).
+# Sin la variable no cambia nada.
+YF_CACHE_ENV = "YF_CACHE_DIR"
+YF_TZ_DB = "tkr-tz.db"
+
+
+def _tz_db_count(path):
+    """Símbolos con zona guardada en la base `path` (sqlite de la librería estándar, solo lectura). None si no existe; lanza si no se lee."""
+    import sqlite3
+    if not os.path.isfile(path):
+        return None
+    con = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(path), uri=True)
+    try:
+        if con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise ValueError("quick_check")
+        return int(con.execute("SELECT COUNT(*) FROM _tz_kv").fetchone()[0])
+    finally:
+        con.close()
+
+
+def tz_cache_size(cache_dir):
+    """Símbolos en la caché de zona horaria de `cache_dir`, o None (sin caché, o no se puede leer). Nunca lanza; no hace peticiones."""
+    if not cache_dir:
+        return None
+    try:
+        return _tz_db_count(os.path.join(cache_dir, YF_TZ_DB))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def configure_yf_cache(environ=None):
+    """Si YF_CACHE_DIR está definida, apunta ahí las cachés de yfinance (antes de crear ningún Ticker) y devuelve la carpeta; si no, None y
+    yfinance sigue con su carpeta de siempre. Una `tkr-tz.db` restaurada que no se puede leer se borra (con su -wal/-shm): yfinance empieza
+    de cero, como en un runner nuevo. Nunca lanza."""
+    path = str((os.environ if environ is None else environ).get(YF_CACHE_ENV) or "").strip()
+    if not path:
+        return None
+    try:
+        os.makedirs(path, exist_ok=True)
+        db = os.path.join(path, YF_TZ_DB)
+        try:
+            _tz_db_count(db)
+        except Exception as e:  # noqa: BLE001
+            print(f"  ! caché de zona horaria ilegible ({type(e).__name__}): se borra y se empieza de cero", file=sys.stderr)
+            for suffix in ("", "-wal", "-shm"):
+                with contextlib.suppress(OSError):
+                    os.remove(db + suffix)
+        yf.set_tz_cache_location(path)
+        return path
+    except Exception as e:  # noqa: BLE001 - la caché es una optimización: sin ella el run es el de siempre
+        print(f"  ! caché de yfinance: no se pudo usar {YF_CACHE_ENV} ({type(e).__name__}): se sigue sin caché persistente", file=sys.stderr)
+        return None
+
+
+# AX-10 (solo log, NO se publica): peticiones HTTP REALES a Yahoo. `_YF_REQS` cuenta llamadas con ritmo (un history() puede costar 2
+# peticiones y un `info` 3). Se cuenta envolviendo YfData.get/post de yfinance (las respuestas de su caché lru no pasan por ahí), como la
+# sonda AUD5. No cuenta la obtención de cookie y crumb (1-3 por proceso, va por la sesión directamente).
+def yahoo_http_kind(url, params=None):
+    """Clase de una petición de yfinance por su URL (sin parámetros de sesión): chart:<rango>, quoteSummary, quote, timeseries u otro."""
+    u = str(url)
+    if "/v8/finance/chart/" in u:
+        rng = (params or {}).get("range") if isinstance(params, dict) else None
+        return "chart:" + (str(rng) if rng else "periodo")
+    for key in ("quoteSummary", "timeseries", "search"):
+        if key in u:
+            return key
+    if "/v7/finance/quote" in u:
+        return "quote"
+    return "otro"
+
+
+class YahooHttpCount:
+    """Context manager: cuenta en `by` las peticiones HTTP reales de yfinance por clase (yahoo_http_kind). Restaura los métodos al salir,
+    pase lo que pase. Sin yfinance.data.YfData (otra versión) no cuenta nada y no rompe nada."""
+
+    def __init__(self):
+        from collections import Counter
+        self.by = Counter()
+        self._saved = []
+
+    @property
+    def total(self):
+        return sum(self.by.values())
+
+    def summary(self):
+        return ", ".join(f"{k} {v}" for k, v in sorted(self.by.items())) or "ninguna"
+
+    def __enter__(self):
+        try:
+            from yfinance.data import YfData
+        except Exception:  # noqa: BLE001
+            return self
+        # posición de `params` tras `url`: get(url, params, ...) y post(url, body, params, ...)
+        for name, ppos in (("get", 0), ("post", 1)):
+            orig = getattr(YfData, name, None)
+            if orig is None:
+                continue
+
+            def counted(self_, url, *a, _orig=orig, _ppos=ppos, **k):
+                params = k["params"] if "params" in k else (a[_ppos] if len(a) > _ppos else None)
+                self.by[yahoo_http_kind(url, params)] += 1
+                return _orig(self_, url, *a, **k)
+            self._saved.append((YfData, name, orig))
+            setattr(YfData, name, counted)
+        return self
+
+    def __exit__(self, *exc):
+        for cls, name, orig in reversed(self._saved):
+            setattr(cls, name, orig)
+        self._saved = []
+        return False
+
+
 def fetch_symbol(symbol):
     """Returns price / 1-day change / 7-day change / volume ratio for a yfinance symbol."""
     try:
@@ -485,6 +603,8 @@ def fetch_full_history(symbol, period="max"):
         hist = hist.dropna(subset=["Close"])
         if hist.empty:
             return []
+        if period == "max":
+            _FULL_SERIES[symbol] = hist.copy()     # AX-08 (parcial): compute_fund_analytics la reutiliza en vez de pedirla otra vez
         points = [
             {
                 "date": idx.strftime("%Y-%m-%d"),
@@ -501,6 +621,11 @@ def fetch_full_history(symbol, period="max"):
         print(f"  ! full history failed for {symbol}: {e}", file=sys.stderr)
         return []
 
+
+# Serie diaria `max` de cada símbolo tal y como la devolvió yf_history (tras quitar cierres vacíos) en ESTE run (AX-08, parte con salida
+# idéntica demostrable). Hoy solo la lee compute_fund_analytics: pedía otra vez la misma serie (mismos argumentos) de los 4 ETF de `funds`
+# que attach_histories ya había descargado. Solo se guarda una serie no vacía; si no está, se pide como siempre.
+_FULL_SERIES = {}
 
 _INTRADAY_TZ = {}   # símbolo -> zona horaria IANA de las barras de su último fetch_intraday_history (la lee attach_histories)
 _TZ_NAME_RE = re.compile(r"^(?:UTC|[A-Za-z_]+(?:/[A-Za-z0-9_+\-]+){1,2})$")
@@ -2035,7 +2160,10 @@ def compute_fund_analytics(proxy_symbol):
     try:
         # "max" y no "10y": con "10y" Yahoo devuelve unos días MENOS de 10 años y la rentabilidad a 10 años salía vacía (nearest_price
         # no encuentra precio anterior a la fecha objetivo). Luego se recortan las rentabilidades anuales a los últimos 10 años naturales.
-        hist = yf_history(proxy_symbol, period="max", interval="1d")
+        # La misma serie (mismos argumentos de yf_history) que attach_histories descargó en este run para el gráfico: se reutiliza (AX-08).
+        hist = _FULL_SERIES.get(proxy_symbol)
+        if hist is None:
+            hist = yf_history(proxy_symbol, period="max", interval="1d")
         hist = hist.dropna(subset=["Close"])
         if hist.empty or len(hist) < 30:
             return {}
@@ -2626,6 +2754,20 @@ def compute_health(data, today=None):
 
 
 def main():
+    # FIXES_FETCH_FASE1 (AX-06/AX-10): caché de zona horaria persistente (si el workflow la da) y recuento de peticiones HTTP reales a Yahoo.
+    # Ninguna de las dos cambia lo publicado: la primera ahorra peticiones, la segunda solo escribe una línea en el log.
+    cache_dir = configure_yf_cache()
+    tz0 = tz_cache_size(cache_dir)
+    if cache_dir:
+        print(f"Caché de zona horaria de yfinance: {tz0 if tz0 is not None else 0} símbolos al empezar")
+    with YahooHttpCount() as yhttp:
+        _main()
+    tz1 = tz_cache_size(cache_dir) if cache_dir else None
+    print(f"Yahoo HTTP: {yhttp.total} peticiones reales ({yhttp.summary()}); {_YF_REQS} llamadas con ritmo"
+          + (f"; caché de zona horaria: {tz0 or 0} -> {tz1 if tz1 is not None else '?'} símbolos" if cache_dir else "; sin caché de zona horaria persistente"))
+
+
+def _main():
     prev = _load_prev_feed()
     print("Fetching indices...")
     indices = build_list(INDICES, prev.get("indices"))

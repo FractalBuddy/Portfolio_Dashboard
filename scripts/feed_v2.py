@@ -913,11 +913,13 @@ def generate(registry, out, prev=None, now=None, force_all=False, lists=None):
     run = Run(registry, out, prev, now, force_all=force_all, lists=lists)
     t0 = time.monotonic()
     yf0 = fm._YF_REQS
-    with Counting() as http:
+    # fm.YahooHttpCount: peticiones HTTP REALES a Yahoo, solo para el log (FIXES_FETCH_FASE1, AX-10); NO va a health.json (esquema intacto).
+    with Counting() as http, fm.YahooHttpCount() as yhttp:
         run.run_symbols()
         run.build_crypto()
         run.build_macro()
         run.build_news()
+    run.yahoo_http = yhttp
     run.build_index()
     run.build_health(time.monotonic() - t0, http.by)
     run.yahoo_paced = fm._YF_REQS - yf0
@@ -937,6 +939,8 @@ def main(argv=None):
     except c.RegistryError as e:
         print("::error::registro inválido: %s" % str(e).replace("\n", " ")[:400])
         return 1
+    cache_dir = fm.configure_yf_cache()                   # AX-06: caché de zona horaria conservada entre runs por el workflow (si la da)
+    tz0 = fm.tz_cache_size(cache_dir)
     fm._DEADLINE = time.monotonic() + V2_YAHOO_BUDGET_SECONDS
     fm._HARD_DEADLINE = time.monotonic() + V2_HARD_BUDGET_SECONDS
     force = a.force_all or os.environ.get("FEED_V2_FORCE_ALL", "").lower() in ("1", "true", "yes")
@@ -945,6 +949,12 @@ def main(argv=None):
     print("v2: %d en el registro, %d tocaban, %d actualizados, %d fallidos, %d aplazados, %d con descarga larga; %d peticiones a Yahoo (%d llamadas); "
           "%d bytes en total" % (len(registry), s["due"], s["updated"], s["failed"], s["deferred"], run.backfills, run.yahoo_paced,
                                  run.yahoo_calls, run.total_bytes))
+    yh = run.yahoo_http
+    tz1 = fm.tz_cache_size(cache_dir) if cache_dir else None
+    print("v2: Yahoo HTTP: %d peticiones reales (%s); %s" % (
+        yh.total, yh.summary(),
+        "caché de zona horaria: %d -> %s símbolos" % (tz0 or 0, tz1 if tz1 is not None else "?") if cache_dir
+        else "sin caché de zona horaria persistente"))
     return 0
 
 

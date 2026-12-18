@@ -138,11 +138,42 @@ jobs:
           FEED_V2_INITIALIZED: ${{ vars.FEED_V2_INITIALIZED }}
         run: python3 scripts/site_download.py --base-url "$FEED_BASE" --dest prev_site/v2 --mode full
 
+      # AX-06 (FIXES_FETCH_FASE1): caché de zona horaria de yfinance conservada entre runs. Sin ella yfinance pide `chart?range=1d` a Yahoo
+      # por cada símbolo y run solo para saber su zona horaria (+1 petición por símbolo, ningún dato). Se guarda SOLO tkr-tz.db (símbolo ->
+      # zona IANA de los símbolos públicos de este feed): nunca cookies.db ni isin-tkr.db. Clave por mes: el primer run de cada mes empieza de
+      # cero y refresca las zonas. Sin secretos ni permisos nuevos; si la caché falla, el run es el de siempre (continue-on-error).
+      - name: yfinance timezone cache key
+        id: tzkey
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore yfinance timezone cache
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/yf-cache/tkr-tz.db
+            ${{ runner.temp }}/yf-cache/tkr-tz.db-wal
+          key: yf-tz-v1-feed2-${{ steps.tzkey.outputs.month }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: yf-tz-v1-feed2-${{ steps.tzkey.outputs.month }}-
+
       - name: Build feed v2
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           FEED_V2_FORCE_ALL: ${{ inputs.force_all }}
+          YF_CACHE_DIR: ${{ runner.temp }}/yf-cache
         run: python scripts/feed_v2.py --registry registry.json --out site/v2 --prev prev_site/v2
+
+      - name: Save yfinance timezone cache
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/yf-cache/tkr-tz.db
+            ${{ runner.temp }}/yf-cache/tkr-tz.db-wal
+          key: yf-tz-v1-feed2-${{ steps.tzkey.outputs.month }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload site artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
