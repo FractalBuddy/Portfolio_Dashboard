@@ -1,0 +1,45 @@
+# Extractos del job 'fetch' de Update market data, run 49173999584 (2026-12-13 22:41 UTC, tras fusionar el PR de valoración desde info).
+# Solo líneas de resumen; se omiten los avisos de pandas (contados abajo) y la instalación.
+
+  tabla de valoración (diagnóstico, 1 por run, AAPL): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 9 elementos; caché: sí
+  tabla de valoración, medidas (1 por run, AAPL): con valor: Enterprise Value/EBITDA, Enterprise Value/Revenue; sin valor: Market Cap, Enterprise Value, Trailing P/E, Forward P/E, PEG Ratio (5yr expected), Price/Sales, Price/Book
+  ! tabla de valoración JPM: sin Market Cap: se usan las cifras de info
+  ~ valoración AMS.SW: monedas distintas (cotiza en CHF, reporta en EUR): no se publican P/E, P/E forward, PEG, P/S, P/B ni EV de info; EV/EBITDA y EV/Revenue solo de la tabla
+  ~ valoración ASML: monedas distintas (cotiza en USD, reporta en EUR): no se publican P/E, P/E forward, PEG, P/S, P/B ni EV de info; EV/EBITDA y EV/Revenue solo de la tabla
+  ~ valoración TSM: monedas distintas (cotiza en USD, reporta en TWD): no se publican P/E, P/E forward, PEG, P/S, P/B ni EV de info; EV/EBITDA y EV/Revenue solo de la tabla
+  ~ valoración NVO: monedas distintas (cotiza en USD, reporta en DKK): no se publican P/E, P/E forward, PEG, P/S, P/B ni EV de info; EV/EBITDA y EV/Revenue solo de la tabla
+HTTP Error 404: {"quoteSummary":{"result":null,"error":{"code":"Not Found","description":"Quote not found for symbol: FIGR_HELOC-USD"}}}
+$FIGR_HELOC-USD: No data found, symbol may be delisted
+$HYPE-USD: No data found, symbol may be delisted
+$BTW-USD: No data found, symbol may be delisted
+$CC-USD: No data found, symbol may be delisted
+$UNI-USD: No data found, symbol may be delisted
+$SUI-USD: No data found, symbol may be delisted
+$EURSAFO-USD: No data found, symbol may be delisted
+$TAO-USD: No data found, symbol may be delisted
+$PEPE-USD: No data found, symbol may be delisted
+$RAIN-USD: No data found, symbol may be delisted
+$VVV-USD: No data found, symbol may be delisted
+$ASTER-USD: No data found, symbol may be delisted
+$MORPHO-USD: No data found, symbol may be delisted
+$PUMP-USD: No data found, symbol may be delisted
+$USTB-USD: No data found, symbol may be delisted
+$PI-USD: No data found, symbol may be delisted
+$POL-USD: No data found, symbol may be delisted
+$PEARL-USD: No data found, symbol may be delisted
+$JAAA-USD: No data found, symbol may be delisted
+$LIT-USD: No data found, symbol may be delisted
+$EUTBL-USD: No data found, symbol may be delisted
+$币安人生-USD: No data found, symbol may be delisted
+$ZRO-USD: No data found, symbol may be delisted
+  valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): 29 of 30 fresh profiles  <-- the rest have no usable table: Ticker.info and the «valoración» line below say what is published
+  tabla: 29/30 (vacías 0, sin cap 1, sin núcleo 0, excepciones 0); 29 de ellas sin cap en la tabla (qué se publica: línea «valoración»)
+  tabla, medidas con valor: Market Cap 0/30, EV 0/30, P/E 0/30, Forward P/E 0/30, EV/EBITDA 29/30, PEG 0/30, P/S 0/30, P/B 0/30, EV/Revenue 30/30
+  valoración: 26 de 30 perfiles frescos desde info (0 de ellos sin divisa de cotización o de reporte); 4 ADR con monedas distintas (solo capitalización de info + EV/EBITDA y EV/Revenue de la tabla); 0 por la vía de la tabla (info sin medidas)
+  profile coverage (of 30 stocks): sector 30, industry 30, employees 29, market_cap 30 (info 30), enterprise_value 26 (info 30), pe_trailing 24 (info 28), pe_forward 26 (info 30), ev_ebitda 29 (info 29), profit_margin 30, operating_margin 30, beta 30, insiders_pct 30, dividend_yield 30, dividend_rate 15, dividend_5y_avg 17, ebitda 29, quarterly_earnings_growth 26, total_cash 30, total_debt 30, peg 22 (info 25), ps 26 (info 30), pb 26 (info 30), ev_revenue 30 (info 30), gross_margin 30, revenue_growth 30, roe 29, free_cashflow 29, target_mean 30, analyst_count 30, recommendation_mean 27  [valuation: published (info brought it, fresh profiles)]
+  fx_usd: 5 divisas (CHF 1.16241229, DKK 0.14440913, EUR 1.07909787, TWD 0.03026268); reutilizadas del feed anterior: ninguna
+HEALTH: 0 símbolos con precio antiguo ; 0 con histórico reutilizado ; perfiles: 30/30 con datos, el más antiguo de 0 días, 0 con más de 7 días; tabla de valoración de Yahoo: 29/30 (sin cap en la tabla: 29); valoración desde info: 26 (sin divisa: 0), ADR con monedas distintas: 4
+Wrote data.json: 10 indices, 30 stocks, 4 funds, 8 commodities, 6 forex, 5 rates, 370 CPI points, 17 heatmap entries, 20 general news, 90 sp500 / 90 msci_world benchmark points.
+  path: data.json
+
+Líneas con Pandas4Warning en este job: 893

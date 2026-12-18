@@ -1,0 +1,13 @@
+# Salida de exp_count_http.py (yfinance 1.7.0, YfData.get falso que cuenta; sin red)
+2 símbolos x 1 history() (caché tz vacía): {'chart range=1d': 2, 'chart range=1mo': 2}
+los mismos 2 símbolos, 2.ª llamada en el mismo proceso: {'chart range=None': 2}
+Ticker.info de 1 símbolo: {'quoteSummary': 1, 'quote?': 1, 'timeseries': 1}
+columnas de history(auto_adjust=False): ['Open', 'High', 'Low', 'Close', 'Adj Close', 'Volume', 'Dividends', 'Stock Splits']
+claves de history_metadata (respuesta falsa mínima): ['YF repair?', 'currency', 'dataGranularity', 'exchangeTimezoneName', 'gmtoffset', 'instrumentType', 'priceHint', 'range', 'regularMarketPrice', 'symbol', 'timezone', 'tradingPeriods'] ... peticiones: {'chart range=1d': 1, 'chart range=1mo': 1, 'chart range=5d': 1}
+
+# Salida de exp_lazy_meta.py
+tras history(), history_metadata.get('currency'): 0 peticiones
+tras history(), list(history_metadata.keys()): 0 peticiones
+  (la respuesta falsa no trae tradingPeriods: KeyError 'tradingPeriods' )
+tras history(), dict(history_metadata): {'chart range=5d': 1}
+Ticker nuevo SIN history(), history_metadata.get('currency'): {'chart range=1d': 1, 'chart range=5d': 1}
