@@ -1,0 +1,12 @@
+| feed | escenario | HTTP Yahoo | de ellas `chart:1d` (zona horaria) | llamadas con ritmo | caché al empezar | caché al acabar | desglose |
+|---|---|---|---|---|---|---|---|
+| v1 | antes | 304 | 91 | 213 | None | None | chart:1d 91, chart:2d 58, chart:3mo 1, chart:5d 4, chart:8d 86, chart:90d 2, chart:periodo 62 |
+| v1 | después, frío | 300 | 91 | 209 | None | 91 | chart:1d 91, chart:2d 58, chart:3mo 1, chart:5d 4, chart:8d 86, chart:90d 2, chart:periodo 58 |
+| v1 | después, caliente | 209 | 0 | 209 | 91 | 91 | chart:2d 58, chart:3mo 1, chart:5d 4, chart:8d 86, chart:90d 2, chart:periodo 58 |
+| v2 | antes | 727 | 339 | 388 | None | None | chart:1d 339, chart:1mo 339, chart:2d 49 |
+| v2 | después, frío | 727 | 339 | 388 | None | 339 | chart:1d 339, chart:1mo 339, chart:2d 49 |
+| v2 | después, caliente | 388 | 0 | 388 | 339 | 339 | chart:1mo 339, chart:2d 49 |
+
+v1: salida publicable idéntica en los tres escenarios (campo a campo): SÍ
+v2: salida publicable idéntica en los tres escenarios (campo a campo): SÍ
+rc=0
