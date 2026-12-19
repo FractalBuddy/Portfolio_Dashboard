@@ -109,7 +109,7 @@ def test_modo_full_baja_todo_y_verifica(served, tmp_path):
     state, n, size = dl(s, tmp_path)
     # REQUISITO CAMBIADO (MANIFEST_ESCALA): «full» baja todo lo que lista manifest.json (formato 1) más él mismo; los manifiestos de formato 2
     # (manifest-root.json, s/<SYM>/manifest.json) no están listados y no se bajan: el generador los rehace en cada run.
-    v2 = {"manifest_root", "manifest_shard"}
+    v2 = {"manifest_root", "manifest_shard", "crypto_hist_shard"}          # IMPL2: el trozo del grupo crypto/h tampoco se lista ni se baja
     want = [r for r in listing(pub) if c.classify_path(r)[0] not in v2]
     assert len(want) < len(listing(pub))                                                # el sitio publicado SÍ lleva formato 2
     assert state == "ok" and listing(tmp_path / "dest") == want and n == len(want)
@@ -634,7 +634,7 @@ def test_con_el_presupuesto_total_gastado_un_fichero_nuevo_ni_se_pide(served):
 
 
 # ------------------------------------------------------------------ no volver a bajar lo que ya está en dest y coincide con el manifiesto
-V2 = {"manifest_root", "manifest_shard"}
+V2 = {"manifest_root", "manifest_shard", "crypto_hist_shard"}        # IMPL2: + trozo del grupo crypto/h
 
 
 def _want(pub):

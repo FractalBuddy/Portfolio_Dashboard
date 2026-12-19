@@ -25,10 +25,13 @@ def test_control_negativo_un_simbolo_mas_rompe_max_registry_symbols():
 
 @pytest.fixture()
 def fakes(monkeypatch):
+    import crypto_history as ch
     import feed_v2 as f2
     import fetch_market_data as fm
+    # IMPL2: fetch_stock_profile y fetch_market_chart también (install_fakes los sustituye; sin restaurar, los tests de valoración heredaban el falso)
     for mod, names in ((fm, ("yf_history", "_DEADLINE", "_HARD_DEADLINE", "_nap", "_cg_markets", "parse_feed", "build_rates", "fetch_cpi_history",
-                             "build_market_mood", "FRED_API_KEY")), (f2, ("BACKFILL_MAX_PER_RUN",))):
+                             "build_market_mood", "FRED_API_KEY", "fetch_stock_profile")), (f2, ("BACKFILL_MAX_PER_RUN",)),
+                       (ch, ("fetch_market_chart",))):
         for n in names:
             monkeypatch.setattr(mod, n, getattr(mod, n))                                  # se restauran al acabar la prueba
     return lambda reg, end: b.install_fakes(reg, end)

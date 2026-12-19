@@ -77,7 +77,7 @@ def pack(base):
     for root, _d, names in os.walk(base):
         for n in names:
             rel = os.path.relpath(os.path.join(root, n), base).replace(os.sep, "/")
-            if rel == "manifest.json" or rel == c.MANIFEST_ROOT or (rel.startswith("s/") and rel.endswith("/manifest.json")):
+            if rel == "manifest.json" or rel == c.MANIFEST_ROOT or rel == c.CRYPTO_HIST_SHARD or (rel.startswith("s/") and rel.endswith("/manifest.json")):
                 continue
             files[rel] = digest(rel)
             total += files[rel]["bytes"]
@@ -88,14 +88,19 @@ def pack(base):
         f.write(c.dumps(m))
     if os.path.isfile(path(base, c.MANIFEST_ROOT)):
         root = load(base, c.MANIFEST_ROOT)
-        by_sym, glob = {}, {}
+        by_sym, glob, hist = {}, {}, {}
         for rel, v in files.items():
-            (by_sym.setdefault(rel.split("/")[1], {}) if rel.startswith("s/") else glob)[rel] = v
+            (by_sym.setdefault(rel.split("/")[1], {}) if rel.startswith("s/") else hist if rel.startswith("crypto/h/") else glob)[rel] = v
         for sym, fs in by_sym.items():
             with open(path(base, "s/%s/manifest.json" % sym), "w", encoding="utf-8") as f:
                 f.write(c.dumps({"schema": 2, "manifest_format": 2, "s": sym, "files": fs}))
         root.update(generated_at=m["generated_at"], total_bytes=total, files=glob,
                     symbols={s: digest("s/%s/manifest.json" % s) for s in sorted(by_sym)})
+        root.pop("groups", None)
+        if hist:                                                             # IMPL2: grupo del historial cripto
+            with open(path(base, c.CRYPTO_HIST_SHARD), "w", encoding="utf-8") as f:
+                f.write(c.dumps({"schema": 2, "manifest_format": 2, "group": c.CRYPTO_HIST_GROUP, "files": hist}))
+            root["groups"] = {c.CRYPTO_HIST_GROUP: digest(c.CRYPTO_HIST_SHARD)}
         with open(path(base, c.MANIFEST_ROOT), "w", encoding="utf-8") as f:
             f.write(c.dumps(root))
 

@@ -17,13 +17,17 @@ https://<usuario>.github.io/<repo>/v2/index.json
 https://<usuario>.github.io/<repo>/v2/s/<SYM>/latest.json       precio, divisa, unidad, as_of, cambios, sparkline        (~0,6 KB)
 https://<usuario>.github.io/<repo>/v2/s/<SYM>/d/<AAAA>.json     diario del año; los años cerrados NO se reescriben        (~16 KB/año)
 https://<usuario>.github.io/<repo>/v2/s/<SYM>/i.json           intradía de 5 min (solo símbolos de nivel hot)
+https://<usuario>.github.io/<repo>/v2/s/<SYM>/p.json           estadísticas de una acción, tal cual Yahoo (IMPL2, semanal)  (~1,5-3 KB)
 https://<usuario>.github.io/<repo>/v2/crypto/latest.json        top 250 de CoinGecko
+https://<usuario>.github.io/<repo>/v2/crypto/h/<id>.json        historial diario propio de una moneda (IMPL2, ~75 monedas)  (≤ ~14 KB)
+https://<usuario>.github.io/<repo>/v2/crypto/altcoin_season.json  altcoin season calculado con ese historial (IMPL2, en sombra)
 https://<usuario>.github.io/<repo>/v2/macro.json                FX, tipos, IPC, VIX, Fear & Greed, calendario
 https://<usuario>.github.io/<repo>/v2/news.json                 titulares (campo `watchlist`, no `positions`)
 https://<usuario>.github.io/<repo>/v2/health.json               salud del run y estado de cada símbolo
 https://<usuario>.github.io/<repo>/v2/manifest.json             ruta -> bytes + sha256 de todo lo anterior (formato de manifiesto 1)
 https://<usuario>.github.io/<repo>/v2/manifest-root.json        ficheros globales + huella del trozo de cada símbolo (formato 2, desde MANIFEST_ESCALA)
 https://<usuario>.github.io/<repo>/v2/s/<SYM>/manifest.json     trozo del manifiesto: los ficheros de ese símbolo (formato 2)
+https://<usuario>.github.io/<repo>/v2/crypto/h-manifest.json    trozo del manifiesto del grupo crypto/h (formato 2, IMPL2)
 ```
 
 Con dominio propio, la URL base es la variable de repo `FEED_V2_BASE_URL`. Pages sirve con `Cache-Control: max-age=600`: no se puede forzar la caché
@@ -228,6 +232,110 @@ Barras de 5 minutos de las últimas sesiones, con preapertura/postcierre si el m
 ```
 <!-- /ejemplo -->
 
+### `s/<SYM>/p.json` (IMPL2, aditivo: estadísticas de una acción)
+Estadísticas de Yahoo de las acciones del registro, **tal cual las sirve Yahoo**: sin calcular, sin derivar y sin rellenar (ni `0.0`, ni P/E =
+precio/BPA, ni EV = razón × EBITDA, ni conversiones de divisa, ni 52 semanas sacadas de las barras). **Campo ausente = no aparece; incoherente = no
+aparece.** Salen de **una** llamada a `fetch_stock_profile` (la de v1, sin cambios) por acción. `latest.json` y el resto de ficheros no cambian.
+
+Candidatas: símbolos `kind: yahoo` activos con importe en divisa (`unit` `currency`/`subunit`), sin índices (`^…`), tipos de cambio (`…=X`) ni
+futuros (`…=F`). El registro no dice qué es una acción: lo dice Yahoo (`quoteType`). Lo que no es una acción (ETF, fondo…) lleva **solo**
+`{schema, s, as_of, quote_type}`, para que el run no lo vuelva a pedir hasta 90 días después.
+
+| Campo | Qué es |
+|---|---|
+| `as_of` | día UTC en que se pidió a Yahoo (los datos pueden ser de antes: Yahoo no da su fecha) |
+| `quote_type` | `quoteType` de Yahoo, tal cual (`EQUITY` = acción). Opcional |
+| `source` | `info` o `table`: de dónde sale la valoración (`Ticker.info` o la tabla de valoración de Yahoo), según `fetch_stock_profile` |
+| `profile` | lo que publica `parse_stock_profile`/`fetch_stock_profile` **sin divisa**, con sus nombres y convenciones de v1 (márgenes, crecimientos, ROE e `insiders_pct` en **%**; múltiplos tal cual; `analyst_count`, `recommendation_mean`). **Sin `dividend_yield`** (v1 lo deriva de tasa/precio o lo rellena con 0.0) |
+| `valuation` | `market_cap`, `enterprise_value` en `currency` = divisa de cotización. No sale si se cotiza en subunidad (`GBp`…): no se sabe en qué unidad da Yahoo la cifra |
+| `price` | por acción, en `currency` = divisa de cotización tal cual (`GBp` ≠ `GBP`): `target_mean` (de v1), `targetHighPrice`, `targetLowPrice`, `targetMedianPrice` (en la banda 0,2-5× del precio y ordenados entre sí), `fiftyTwoWeekHigh`/`Low` (de Yahoo, los dos o ninguno) |
+| `per_share` | `trailingEps`, `forwardEps`, `bookValue`, `dividend_rate`: **solo** si cotización y estados van en la misma divisa (en un ADR no se sabe en cuál vienen) |
+| `financials` | `ebitda`, `total_cash`, `total_debt`, `free_cashflow` en `currency` = `financialCurrency` (la de los estados) |
+| `stats` | nombres de Yahoo, **fracciones tal cual** (0.62 = 62 %): `heldPercentInstitutions`, `shortPercentOfFloat`, `payoutRatio`, `52WeekChange`; recuentos `sharesShort`, `floatShares`, `sharesOutstanding`; `recommendationKey` |
+| `calendar` | marcas de tiempo epoch (segundos, UTC) de Yahoo: `earningsTimestamp`, `earningsTimestampStart`/`End`, `exDividendDate`, `dividendDate` |
+
+Cada bloque es opcional y no sale vacío; un bloque con importes sale **solo** con su divisa conocida (3 letras, tal cual). `numberOfAnalystOpinions`
+ya está en `profile.analyst_count` y no se repite.
+
+**Cadencia** (semanal, escalonada): nuevas primero; después las de `as_of` más antiguo con 7 días o más, con un cupo **diario** de ⌈N/7⌉
+(contando las ya refrescadas ese día); tope duro de 60 acciones por run; se aplaza sin fallar si se acaba el presupuesto de tiempo de Yahoo o
+Yahoo se abandona (429). Las peticiones cuentan en `run.yahoo_http` (clases `quoteSummary`, `quote`, `timeseries`). Si Yahoo falla, o trae
+menos de la mitad de los campos de un `p.json` anterior que tenía 8 o más, se conserva el anterior tal cual: nunca se sustituye por uno vacío
+o peor. El manifiesto lo lista como cualquier fichero del símbolo (formato 1 y trozo `s/<SYM>/manifest.json` del formato 2). `index.json`
+**no** lleva `has_profile`: el cliente de formato 2 ya lo ve en el trozo del símbolo.
+
+<!-- ejemplo:profile -->
+```json
+{
+  "schema": 2,
+  "s": "AAPL",
+  "as_of": "2026-10-26",
+  "quote_type": "EQUITY",
+  "source": "info",
+  "profile": {
+    "sector": "Technology",
+    "industry": "Consumer Electronics",
+    "employees": 160000,
+    "pe_trailing": 30.5,
+    "pe_forward": 27.1,
+    "ev_ebitda": 22.3,
+    "profit_margin": 25.0,
+    "operating_margin": 30.0,
+    "beta": 1.2,
+    "insiders_pct": 2.0,
+    "analyst_count": 40,
+    "recommendation_mean": 2.0,
+    "dividend_5y_avg": 0.6
+  },
+  "valuation": {
+    "market_cap": 3000000000000,
+    "enterprise_value": 3100000000000,
+    "currency": "USD"
+  },
+  "price": {
+    "target_mean": 230.0,
+    "targetHighPrice": 300.0,
+    "targetLowPrice": 180.0,
+    "targetMedianPrice": 235.0,
+    "fiftyTwoWeekHigh": 240.0,
+    "fiftyTwoWeekLow": 160.0,
+    "currency": "USD"
+  },
+  "per_share": {
+    "trailingEps": 6.5,
+    "forwardEps": 7.4,
+    "bookValue": 4.4,
+    "dividend_rate": 1.04,
+    "currency": "USD"
+  },
+  "financials": {
+    "ebitda": 130000000000,
+    "total_cash": 60000000000,
+    "total_debt": 100000000000,
+    "free_cashflow": 100000000000,
+    "currency": "USD"
+  },
+  "stats": {
+    "heldPercentInstitutions": 0.62,
+    "shortPercentOfFloat": 0.008,
+    "payoutRatio": 0.15,
+    "52WeekChange": 0.12,
+    "sharesShort": 120000000,
+    "floatShares": 14800000000,
+    "sharesOutstanding": 14900000000,
+    "recommendationKey": "buy"
+  },
+  "calendar": {
+    "earningsTimestamp": 1795000000,
+    "earningsTimestampStart": 1795000000,
+    "earningsTimestampEnd": 1795400000,
+    "exDividendDate": 1786000000,
+    "dividendDate": 1787000000
+  }
+}
+```
+<!-- /ejemplo -->
+
 ### `crypto/latest.json`
 Top 250 de CoinGecko por capitalización, en USD, en **una** llamada (lotes de ≤250). Si CoinGecko falla se reutiliza el anterior con `stale: true` (máx. 7 días).
 
@@ -238,7 +346,7 @@ Top 250 de CoinGecko por capitalización, en USD, en **una** llamada (lotes de �
   "generated_at": "2026-10-26T18:00:00Z",
   "currency": "USD",
   "unit": "currency",
-  "count": 30,
+  "count": 60,
   "coins": [
     {
       "id": "bitcoin",
@@ -265,6 +373,86 @@ Top 250 de CoinGecko por capitalización, en USD, en **una** llamada (lotes de �
       "as_of": "2026-10-26"
     }
   ]
+}
+```
+<!-- /ejemplo -->
+
+### `crypto/h/<id>.json` (IMPL2, aditivo)
+Historial diario **propio** de una criptomoneda, en USD, construido con lo que ya publica el feed: un punto por día UTC. `<id>` es el id de CoinGecko
+(`^[a-z0-9][a-z0-9._-]{0,79}$`, sin `..` ni punto final; es único y estable, el símbolo no). Se publican las monedas necesarias para el altcoin season:
+BTC y las **75** (`CRYPTO_HISTORY_N`) mayores por capitalización que pasan el filtro estático de v1 (símbolos de estables, envueltas, «staked»…).
+
+| Campo | Contenido |
+|---|---|
+| `id`, `symbol` | id de CoinGecko (= el de la ruta) y símbolo en mayúsculas |
+| `currency`, `unit` | siempre `USD` y `currency` |
+| `points` | `[["AAAA-MM-DD", precio, origen], …]` con fechas estrictamente crecientes, sin repetidas, como mucho 400 días; precio finito > 0 |
+| origen (`points[i][2]`) | `"r"` = valor de un run (el `current_price` de `/coins/markets` que el run ya pide); `"b"` = del relleno inicial (`/coins/{id}/market_chart`, `interval=daily`) |
+| `as_of` | fecha del último punto |
+| `backfill` (opcional) | día en que se hizo el relleno inicial (ya no se repite) |
+| `out_since` (opcional) | la moneda salió del conjunto ese día: deja de actualizarse y el fichero se retira a los 30 días fuera |
+
+**Regla del punto diario.** El valor del run más cercano al cierre UTC del día, aproximado como «el **último** run del día UTC»: cada run sustituye el
+punto de hoy. El relleno da, para el día D, el precio de CoinGecko con la marca más tardía dentro de D (la de las 00:00 UTC de D+1 cuenta como cierre de
+D); nunca escribe el día en curso ni sustituye un punto que ya exista. Los runs no van al cierre, así que un punto `"r"` puede ser de horas antes del
+cierre (y el de hoy cambia hasta el último run del día). **Si CoinGecko falla, o una moneda no trae precio de hoy (`last_updated`), no se escribe ningún
+punto** (nunca uno inventado ni arrastrado) y el fichero se conserva tal cual; un fallo de CoinGecko nunca borra historial. Un día sin run es un hueco.
+
+<!-- ejemplo:crypto_hist -->
+```json
+{
+  "schema": 2,
+  "id": "bitcoin",
+  "symbol": "BTC",
+  "currency": "USD",
+  "unit": "currency",
+  "points": [
+    [
+      "2026-10-24",
+      45.253584,
+      "b"
+    ],
+    [
+      "2026-10-25",
+      45.612188,
+      "b"
+    ],
+    [
+      "2026-10-26",
+      1.5,
+      "r"
+    ]
+  ],
+  "as_of": "2026-10-26",
+  "backfill": "2026-10-26"
+}
+```
+<!-- /ejemplo -->
+
+### `crypto/altcoin_season.json` (IMPL2, aditivo, en sombra)
+Índice **calculado por nosotros** (no lo sirve ninguna fuente): % de las 50 mayores altcoins que suben más que BTC en 90 días. Misma definición y
+filtro que el `market_mood.altcoin_season` de v1 (`compute_altcoin_season`: estables, envueltas, «staked» y oro tokenizado excluidos también por
+categoría de CoinGecko; mínimo 30 monedas), pero con el cambio a 90 días sacado de `crypto/h/` en vez de Yahoo. Se calcula **una vez al día** sobre el
+último día UTC **cerrado** (`as_of` = ayer: precio de `as_of` frente al de `as_of` − 90 días, o el más cercano anterior hasta 5 días). Es **sombra**: el
+dashboard sigue leyendo el de v1; el log del run imprime los dos lado a lado cuando el de v1 está disponible.
+
+| Campo | Contenido |
+|---|---|
+| `as_of`, `window_days` | día UTC cerrado del cálculo; siempre `90` |
+| `n` | altcoins con ventana de 90 días completa que entran en el cálculo (como mucho 50) |
+| `status` | `ok` o `insufficient_history` (menos de 30 altcoins con ventana completa, o BTC sin ella) |
+| `beat_btc`, `index` | **solo con `ok`**: cuántas superan a BTC e `index` = `round(100 · beat_btc / n)` (0-100). Sin historia suficiente **no aparecen**: el cliente pinta «—» |
+
+<!-- ejemplo:altcoin -->
+```json
+{
+  "schema": 2,
+  "as_of": "2026-10-25",
+  "window_days": 90,
+  "n": 50,
+  "beat_btc": 3,
+  "index": 6,
+  "status": "ok"
 }
 ```
 <!-- /ejemplo -->
@@ -374,8 +562,13 @@ No incluye el índice de altcoins ni el staking de v1.
 <!-- /ejemplo -->
 
 ### `health.json`
-Contadores del run (`yahoo_requests` = peticiones reales a Yahoo incluidos reintentos; `yahoo_calls` = llamadas de la aplicación), problemas y el **estado de cada símbolo**
+Contadores del run (`yahoo_requests` = llamadas espaciadas a yfinance, incluidos reintentos: **no** son peticiones HTTP, porque cada llamada hace de 1 a 3 peticiones
+reales (zona horaria, datos, `info`…); la cifra real de peticiones HTTP a Yahoo es `run.yahoo_http.total`, ver abajo; `yahoo_calls` = llamadas de la aplicación), problemas y el **estado de cada símbolo**
 (`symbols`), que el run siguiente lee para decidir qué toca refrescar. Un cliente puede mirar `counts.published` y `problems` para avisar de datos degradados.
+
+**`crypto_history` (opcional, IMPL2, aditivo, al final).** Resumen mínimo del historial cripto propio: `coins` (monedas en el conjunto, sin las que están
+saliendo), `days_min` y `days_median` (días con punto de esas monedas; `null` sin monedas) e `index_status` (`ok`, `insufficient_history` o `none` si no hay
+`crypto/altcoin_season.json`). La comparación con v1 va **solo** al log.
 
 **`run.yahoo_http` (opcional, IMPL1, aditivo).** Peticiones HTTP **reales** a Yahoo del run (lo que sale por yfinance, contado en `YfData.get/post`;
 no incluye la obtención de cookie y crumb), por clase. Los `health.json` anteriores no lo llevan: un cliente que no lo conozca lo ignora.
@@ -424,7 +617,7 @@ símbolos activos del registro o si Yahoo cae a nivel global.
     "deferred": 0,
     "backfilled": 0,
     "unit_mismatch": 0,
-    "crypto": 30,
+    "crypto": 60,
     "outage": 0,
     "suspect": 0,
     "registry": 9,
@@ -456,6 +649,12 @@ símbolos activos del registro o si Yahoo cae a nivel global.
       "last_try": "2026-10-26T18:00:00Z",
       "tier": "hot"
     }
+  },
+  "crypto_history": {
+    "coins": 60,
+    "days_min": 367,
+    "days_median": 367,
+    "index_status": "ok"
   }
 }
 ```
@@ -476,7 +675,7 @@ todos los topes. Mientras haga falta (el cliente del dueño lo lee) se sigue pub
 {
   "schema": 2,
   "generated_at": "2026-10-26T18:00:00Z",
-  "total_bytes": 1160603,
+  "total_bytes": 1823067,
   "files": {
     "index.json": {
       "bytes": 1304,
@@ -504,6 +703,9 @@ Describe **los mismos ficheros de datos** que `manifest.json`, partidos en dos n
 * **Trozo** `s/<SYM>/manifest.json`: `manifest_format` = `2`, `s` y `files` = bytes y sha256 de **todos** los ficheros de ese símbolo (`latest.json`, `d/<AAAA>.json`, `i.json`),
   con la ruta completa desde `/v2/`. **No lleva `generated_at`** a propósito: si los ficheros del símbolo no cambian, el trozo es idéntico byte a byte y su huella en la raíz
   también. Tope `MAX_BYTES["manifest_shard"]` = 4 KB (≤ 16 ficheros).
+* **Grupo** `crypto/h` (IMPL2, aditivo): los ficheros `crypto/h/<id>.json` **no** van en `files` de la raíz ni en un trozo de símbolo, sino en el trozo
+  `crypto/h-manifest.json` (`manifest_format` 2, `group` = `"crypto/h"`, `files` = bytes y sha256 de **todos** ellos; sin `generated_at`). La raíz lleva su
+  huella en `groups` = `{"crypto/h": {bytes, sha256}}`; sin ficheros de historial no hay ni `groups` ni trozo. `manifest.json` (formato 1) los lista como al resto.
 * Ningún manifiesto (de formato 1 ni 2) aparece en otro manifiesto. El validador comprueba los dos formatos **contra el disco** (no uno contra el otro): un trozo que falta,
   sobra, lista otros ficheros o tiene una huella que no casa **bloquea la publicación** igual que hoy un `manifest.json` incoherente.
 
@@ -513,15 +715,15 @@ Describe **los mismos ficheros de datos** que `manifest.json`, partidos en dos n
   "schema": 2,
   "manifest_format": 2,
   "generated_at": "2026-10-26T18:00:00Z",
-  "total_bytes": 1160603,
+  "total_bytes": 1823067,
   "files": {
     "index.json": {
       "bytes": 1304,
       "sha256": "9f84091ab01c4b47cb881e81a7973d58588c880fe916f693b4b82b9fdf2ea37f"
     },
     "crypto/latest.json": {
-      "bytes": 5587,
-      "sha256": "97a6c503b1cbdead223e742cd84d98374c5d836526105bc7bb212e57beff749f"
+      "bytes": 11107,
+      "sha256": "7bdb08852dfff0f9a37c350d4d117f726ccdf4a691bad59d73b2aecde731fafa"
     }
   },
   "symbols": {
@@ -532,6 +734,32 @@ Describe **los mismos ficheros de datos** que `manifest.json`, partidos en dos n
     "SWDA.L": {
       "bytes": 1426,
       "sha256": "bb9f39ae063ceb2f5eb78039a748f48057abdc1c5d92f04444bcb2960277b5ff"
+    }
+  },
+  "groups": {
+    "crypto/h": {
+      "bytes": 7014,
+      "sha256": "7db9cde1d899911ffdee8431f9a7a1babbc237f24a90ce69802f9d00517d5352"
+    }
+  }
+}
+```
+<!-- /ejemplo -->
+
+<!-- ejemplo:crypto_hist_shard -->
+```json
+{
+  "schema": 2,
+  "manifest_format": 2,
+  "group": "crypto/h",
+  "files": {
+    "crypto/h/bitcoin.json": {
+      "bytes": 10724,
+      "sha256": "c0faed4ec92311dac451082d07a3d91eba515098c336c811b6e1d8f89cbfb596"
+    },
+    "crypto/h/coin-10.json": {
+      "bytes": 11097,
+      "sha256": "e69177487c4e895a3aec9930a9baaabca33abdf13a32e93708d96dc26f8df42a"
     }
   }
 }
@@ -752,7 +980,8 @@ Supabase y lo escribe el backend con dos RPC. El árbol actual del repo no conti
 | `your_funds` (ISIN, NAV, facts, analytics) — **v1 ya no lo publica** | **datos propios** (§5): `funds` del payload; `analytics` y `history` los calcula el cliente con `series` del proxy (histórico largo, a reescalar al NAV) |
 | `news.positions` — **v1 lo deja vacío** | `news.watchlist` |
 | `rates`, `cpi`, `cpi_meta`, `market_mood` (sin altcoin), `fx_usd` | `macro.json` (mismas claves) |
-| `market_mood.altcoin_season`, `staking` | no están en v2 |
-| `stocks[].market_cap`, `pe_*`, perfil de fundamentales | no están en v2 (siguen en v1) |
+| `market_mood.altcoin_season` | **en sombra** (IMPL2): `crypto/altcoin_season.json`, misma definición con historial propio de CoinGecko (`crypto/h/`); `value`/`outperforming`/`total` de v1 = `index`/`beat_btc`/`n`. No sustituye todavía a v1 |
+| `staking` | no está en v2 |
+| `stocks[].market_cap`, `pe_*`, perfil de fundamentales | `s/<SYM>/p.json` (IMPL2): mismos campos de `parse_stock_profile` en `profile` (sin divisa), `valuation`, `price`, `per_share` y `financials` (con su divisa), más estadísticas de Yahoo tal cual; **sin** `dividend_yield`. v1 sigue publicando lo suyo y no lee `p.json` |
 | `health` | `health.json` |
 | `meta.json` (`generated_at`, `data_bytes`) | `manifest.json` (`generated_at`, `total_bytes`) |

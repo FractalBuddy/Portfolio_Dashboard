@@ -135,6 +135,10 @@ def install_fakes(registry, end):
     fm._DEADLINE = fm._HARD_DEADLINE = 1e12
     fm._nap = lambda s: None
     fm._cg_markets = lambda params, tries=3: coins_for(registry)
+    import crypto_history as ch
+    from v2_world import fake_chart
+    ch.fetch_market_chart = lambda cid, days=365: fake_chart(cid, days)     # IMPL2: relleno del historial cripto sin red
+    fm.fetch_stock_profile = lambda sym: {}                                  # IMPL2, bloque 3: sin red (sin perfil: no se escribe p.json)
     fm.parse_feed = lambda url, limit=8: []
     fm.build_rates = lambda: []
     fm.fetch_cpi_history = lambda: ([], {"source": "x", "series": "x", "last_date": None, "stale": True})
