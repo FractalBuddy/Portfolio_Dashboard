@@ -192,7 +192,9 @@ def test_ax10_cuenta_peticiones_reales_por_clase_y_restaura_yfinance():
         YfData.get, YfData.post = orig_get, orig_post
 
 
-def test_ax10_v2_lo_cuenta_pero_health_json_no_cambia_de_esquema(world, tmp_path):
+def test_ax10_v2_lo_cuenta_y_health_json_solo_gana_run_yahoo_http(world, tmp_path):
+    # REQUISITO CAMBIADO (FIXES_IMPL1_YAHOO_HTTP_SONDA, decisión P1 = A): antes el contador NO iba a health.json; ahora va como `run.yahoo_http`
+    # (aditivo). Se mantiene lo demás: las claves de antes de `run` siguen todas, en su orden, y no aparece nada más. Detalle en test_impl1_yahoo_http.py.
     from datetime import date
 
     import sanity_check_v2 as sc
@@ -200,9 +202,9 @@ def test_ax10_v2_lo_cuenta_pero_health_json_no_cambia_de_esquema(world, tmp_path
     out, run = gen(tmp_path, "a")
     assert isinstance(run.yahoo_http, fm.YahooHttpCount)
     health = jl(out, "health.json")
-    assert set(health["run"]) == {"duration_s", "yahoo_calls", "yahoo_requests", "http_requests", "yahoo_rate_limited",
-                                  "yahoo_abandoned", "budget_exhausted"}
-    assert "yahoo_http" not in json.dumps(health)
+    assert list(health["run"]) == ["duration_s", "yahoo_calls", "yahoo_requests", "http_requests", "yahoo_rate_limited",
+                                   "yahoo_abandoned", "budget_exhausted", "yahoo_http"]
+    assert json.dumps(health).count("yahoo_http") == 1
     assert sc.check_site(str(out / "v2"), REG, None, today=date(2026, 10, 27))[0] == []
 
 
