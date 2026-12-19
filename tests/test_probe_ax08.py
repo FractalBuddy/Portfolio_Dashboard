@@ -124,6 +124,15 @@ def test_sin_datos():
     assert cmp(SHORT_8D, pd.DataFrame())["verdict"] == "sin datos"
 
 
+def test_referencia_que_empieza_despues_de_la_corta_no_cubre():
+    """P-D: 90d frente a 1mo (la referencia es más corta que la ventana): `no cubre`, no «borde de ventana» ni «fechas». NEG: quitar la comprobación."""
+    short_90 = frame(BDAYS[-30:], close=[100.0 + i for i in range(len(BDAYS) - 30, len(BDAYS))])
+    ref_1mo = frame(BDAYS[-22:], close=[100.0 + i for i in range(len(BDAYS) - 22, len(BDAYS))])
+    r = cmp(short_90, ref_1mo)
+    assert r["verdict"] == "no cubre" and r["causes"] == ["no cubre"] and r["max_rel"] is None, r
+    assert cmp(SHORT_8D, ref_1mo)["verdict"] == "idéntico"                  # la 8d sí cabe en la 1mo
+
+
 def test_control_negativo_un_comparador_que_siempre_dice_identico_no_pasa(monkeypatch):
     """Si `compare` ignorase las diferencias, las pruebas de arriba lo cazarían: aquí se comprueba con uno así, a mano."""
     monkeypatch.setattr(px, "compare", lambda *a, **k: {"verdict": "idéntico", "causes": [], "detail": [], "max_rel": 0.0})
@@ -161,6 +170,16 @@ def test_las_ventanas_y_parametros_son_los_del_fetch_de_hoy():
     assert px.LONG_PERIOD == "max" and px.BENCHMARKS == ("^GSPC", "URTH")
 
 
+def test_la_referencia_1mo_es_la_del_fetch_v2_de_hoy():
+    """P-D: la sonda compara también con la ventana de un refresco normal de v2: period_for_gap(<= 20 días) = "1mo", pedida con auto_adjust=False por
+    fm.yf_history. NEG: quitar 1mo de las referencias, pedirla con auto_adjust por defecto o que v2 cambie su ventana o sus parámetros."""
+    import feed_v2
+    assert feed_v2.period_for_gap(1) == feed_v2.period_for_gap(20) == px.V2_PERIOD == "1mo"
+    src = open(os.path.join(ROOT, "scripts", "feed_v2.py"), encoding="utf-8").read()
+    assert 'return fm.yf_history(sym, period=period, interval="1d", auto_adjust=False)' in src
+    assert px.REFERENCES == (("max", {}), ("1mo", {"auto_adjust": False}))
+
+
 # ------------------------------------------------------------------------------------------------------------ la sonda entera, Yahoo falso
 class FakeYfData:
     calls = []
@@ -174,11 +193,11 @@ class FakeYfData:
 
 
 def make_fake_yf(series=None, empty=()):
-    """history(period=...) devuelve la cola de LONG según el periodo (8d: 6 barras; 5d: 5; 90d: 64; max: todo). Cuenta como yfinance: zona horaria la
+    """history(period=...) devuelve la cola de LONG según el periodo (8d: 6 barras; 5d: 5; 1mo: 22; 90d: 64; max: todo). Cuenta como yfinance: zona horaria la
     1.ª vez por símbolo + 1 por llamada."""
     tz_cached = set()
     seen = []
-    n = {"8d": 6, "5d": 5, "90d": 64}
+    n = {"8d": 6, "5d": 5, "90d": 64, "1mo": 22}
 
     class Ticker:
         def __init__(self, sym):
@@ -188,7 +207,7 @@ def make_fake_yf(series=None, empty=()):
             FakeYfData().get("https://query2.finance.yahoo.com/v8/finance/chart/" + self.sym, params)
 
         def history(self, period="1mo", interval="1d", **kw):
-            seen.append((self.sym, period, interval, tuple(sorted(kw))))
+            seen.append((self.sym, period, interval, tuple(sorted(kw.items()))))
             if self.sym not in tz_cached:
                 self._get({"range": "1d", "interval": "1d"})
                 tz_cached.add(self.sym)
@@ -218,21 +237,27 @@ def run_probe(argv=(), yf=None, sleeps=None):
 
 
 def test_sonda_por_defecto_presupuesto_tabla_y_veredictos():
-    """10 símbolos, 22 history (10 max + 10 8d + 90d ^GSPC + 5d EURUSD=X) + 10 de zona horaria = 32 peticiones (<= 40). NEG: pedir la larga por ventana,
-    olvidar una ventana o no imprimir la tabla/veredicto."""
+    """10 símbolos, 32 history (10 max + 10 1mo + 10 8d + 90d ^GSPC + 5d EURUSD=X) + 10 de zona horaria = 42 peticiones (<= MAX_HTTP 64). Cada corta
+    se compara con max y con 1mo; 90d frente a 1mo «no cubre». NEG: pedir una referencia por ventana, olvidar una ventana o la referencia 1mo, o no
+    imprimir la tabla/veredicto."""
     yf, seen = make_fake_yf()
     sleeps = []
     rc, lines = run_probe(yf=yf, sleeps=sleeps)
     text = "\n".join(lines)
     assert rc == 0
-    assert len(FakeYfData.calls) == 32 <= 40 and len(seen) == 22
-    assert sum(1 for s in seen if s[1] == "max") == 10
-    assert all(s[2] == "1d" and s[3] == () for s in seen)                    # interval="1d" y el resto por defecto, como el fetch
+    assert len(FakeYfData.calls) == 42 <= px.MAX_HTTP == 64 and len(seen) == 32
+    assert sum(1 for s in seen if s[1] == "max") == 10 and sum(1 for s in seen if s[1] == "1mo") == 10
+    assert all(s[2] == "1d" and s[3] == () for s in seen if s[1] != "1mo")    # interval="1d" y el resto por defecto, como el fetch v1
+    assert all(s[3] == (("auto_adjust", False),) for s in seen if s[1] == "1mo")   # 1mo como v2
     assert len(sleeps) == len(seen) and min(sleeps) >= 1.5
-    assert "| símbolo | ventana | resultado |" in text and text.count("| idéntico |") == 12
+    assert "| símbolo | ventana | referencia | resultado |" in text and text.count("| idéntico |") == 23
+    assert text.count("| no cubre |") == 1 and "| ^GSPC | 90d | 1mo | no cubre |" in text
     for w in ("8d", "90d", "5d"):
         assert "VEREDICTO %s vs max: RECORTABLE" % w in text
-    assert "RESUMEN: 12 comparaciones; peticiones HTTP a Yahoo: 32" in text
+    for w in ("8d", "5d"):
+        assert "VEREDICTO %s vs 1mo: RECORTABLE" % w in text
+    assert "VEREDICTO 90d vs 1mo: NO APLICA: la referencia 1mo no cubre la ventana 90d (1 símbolos)" in text
+    assert "RESUMEN: 24 comparaciones; peticiones HTTP a Yahoo: 42" in text
 
 
 def test_veredicto_no_recortable_si_alguno_difiere():
@@ -248,8 +273,10 @@ def test_veredicto_no_recortable_si_alguno_difiere():
     rc, lines = run_probe(yf=types.SimpleNamespace(Ticker=T, __version__="fake"))
     text = "\n".join(lines)
     assert rc == 0
-    assert "| JPM | 8d | difiere | barra del día en curso |" in text
+    assert "| JPM | 8d | max | difiere | barra del día en curso |" in text
+    assert "| JPM | 8d | 1mo | difiere | barra del día en curso |" in text     # la 1mo de JPM también trae la otra última barra
     assert "VEREDICTO 8d vs max: NO recortable tal cual: 9/10 idénticos; difiere por barra del día en curso 1" in text
+    assert "VEREDICTO 8d vs 1mo: NO recortable tal cual: 9/10 idénticos; difiere por barra del día en curso 1" in text
 
 
 def test_para_limpio_ante_429_sin_reintentos():
@@ -280,7 +307,7 @@ def test_restaura_yfdata_get_aunque_pare():
 def test_simbolo_vacio_no_cuenta_como_comparacion_util():
     yf, _ = make_fake_yf(empty={"AAPL"})
     rc, lines = run_probe(["--symbols", "AAPL"], yf=yf)
-    assert rc == 1 and any("| AAPL | 8d | sin datos |" in x for x in lines)
+    assert rc == 1 and any("| AAPL | 8d | max | sin datos |" in x for x in lines) and any("| AAPL | 8d | 1mo | sin datos |" in x for x in lines)
 
 
 @pytest.mark.parametrize("bad", ["AAPL;rm", "../x", ",".join("S%d" % i for i in range(17)), "a b", "A..B"])

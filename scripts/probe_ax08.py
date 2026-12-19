@@ -15,16 +15,21 @@ prepost=False) y después `dropna(subset=["Close"])` + `_drop_phantom_bars`:
   * `90d` — build_benchmarks (^GSPC y URTH);
   * `5d`  — fetch_fx_usd (`XXXUSD=X`, p. ej. EURUSD=X).
 
-La serie larga es la de attach_histories (fetch_full_history): `period="max"`, misma interval y mismos parámetros por defecto. Se compara la ventana
-corta con el recorte de la larga, por fechas: qué fechas tiene cada una, OHLC, volumen y dividendos; y se prueban dos reglas de recorte que el fetch
-podría usar sin la llamada corta: «los últimos N días naturales» (N = 8/90/5, hasta hoy UTC) y «las últimas K barras» (K = barras de la corta).
+Cada ventana corta se compara con DOS series de referencia (P-D de FIXES_IMPL1):
+  * `max` — la de attach_histories (fetch_full_history) de v1: `period="max"`, misma interval y mismos parámetros por defecto;
+  * `1mo` — la que pide hoy el fetch v2 en un refresco normal (feed_v2.Run.yf con period_for_gap(<= 20 días) = "1mo"): `period="1mo"`,
+    interval "1d" y `auto_adjust=False` (precios sin ajustar por dividendos, como publica v2), con el mismo post-proceso (fm.yf_history).
+    Una ventana más larga que la referencia (90d frente a 1mo) sale `no cubre`: no se puede recortar de ella.
+Se compara la ventana corta con el recorte de cada referencia, por fechas: qué fechas tiene cada una, OHLC, volumen y dividendos; y se prueban dos
+reglas de recorte que el fetch podría usar sin la llamada corta: «los últimos N días naturales» (N = 8/90/5, hasta hoy UTC) y «las últimas K barras»
+(K = barras de la corta).
 
 Clasificación por ventana: `idéntico`, o `difiere` con la causa: `borde de ventana` (la primera barra), `barra del día en curso` (la última),
 `barra fantasma` (vol 0 y O=H=L=C), `fin de semana`, `ajuste` (mismas fechas, precios distintos en proporción constante: auto_adjust),
 `dividendos`, `volumen`, `valores` (otra diferencia) o `fechas` (falta o sobra una barra interior).
 
 Ritmo: >= GAP_SECONDS entre llamadas y tope de MAX_HTTP peticiones HTTP reales por run; ante un 429 para limpio (sin reintentos).
-Salida: solo el log: un bloque por símbolo, una tabla final y una línea de veredicto por ventana.
+Salida: solo el log: un bloque por símbolo, una tabla final y una línea de veredicto por ventana y referencia.
 Código de salida: 0 = alguna comparación hecha; 1 = ninguna o parada por 429/tope; 2 = argumentos inválidos.
 """
 import argparse
@@ -40,8 +45,14 @@ DEFAULT_SYMBOLS = ("AAPL", "JPM", "AMS.SW", "ORSTED.CO", "NVO", "^GSPC", "EURUSD
 # ventanas cortas por símbolo, como en fetch_market_data.py: 8d para todos; 90d además para los benchmarks; 5d además para los XXXUSD=X
 BENCHMARKS = ("^GSPC", "URTH")
 LONG_PERIOD = "max"
+V2_PERIOD = "1mo"          # P-D: la ventana de un refresco normal del fetch v2 (feed_v2.period_for_gap(<= 20) y Run.yf con auto_adjust=False)
+# Series de referencia y sus parámetros de history() además de period/interval: max como v1 (por defecto: auto_adjust=True); 1mo como v2.
+REFERENCES = ((LONG_PERIOD, {}), (V2_PERIOD, {"auto_adjust": False}))
 MAX_SYMBOLS = 16
-MAX_HTTP = 48              # tope duro de peticiones HTTP reales (la lista por defecto gasta ~32: 22 history + ~10 de zona horaria)
+# Tope duro de peticiones HTTP reales. Por símbolo: 1 de zona horaria + max + 1mo + cada ventana corta. Con la lista por defecto (10 símbolos)
+# son 42: 32 history (10 max + 10 1mo + 10 8d + 1 90d + 1 5d) + 10 de zona horaria; la comparación con 1mo añade 1 por símbolo (+10). Con 16
+# símbolos a medida se puede llegar al tope y la sonda para limpia.
+MAX_HTTP = 64
 GAP_SECONDS = 1.5
 REL_TOL = 1e-9             # «idéntico»: diferencia relativa <= 1e-9 (mismos números de Yahoo; solo ruido de coma flotante)
 _SYMBOL_RE = re.compile(r"[A-Z0-9^][A-Z0-9.\-^=]{0,14}")
@@ -149,6 +160,10 @@ def compare(short_rows, long_rows, raw_short=None, raw_long=None):
                 "max_rel": None}
     sd = sorted(short_rows)
     first, last_s = sd[0], sd[-1]
+    if min(long_rows) > first:
+        # La referencia empieza después que la ventana corta (90d frente a 1mo): no se puede sacar la corta recortándola.
+        return {"verdict": "no cubre", "causes": ["no cubre"], "detail": ["la referencia empieza el %s, después que la corta (%s)" % (min(long_rows), first)],
+                "max_rel": None}
     cut = {d: v for d, v in long_rows.items() if d >= first}
     ld = sorted(cut)
     causes, detail = [], []
@@ -255,10 +270,10 @@ def default_process(df):
     return fm._drop_phantom_bars(df.dropna(subset=["Close"]))
 
 
-def fetch_pair(sym, period, yf, sleep, process):
-    """(crudo, procesado) de history(period=..., interval="1d") con los parámetros por defecto (los del fetch)."""
+def fetch_pair(sym, period, yf, sleep, process, **kw):
+    """(crudo, procesado) de history(period=..., interval="1d", **kw): sin kw, los parámetros por defecto (los del fetch v1); `1mo` con los de v2."""
     try:
-        raw = yf.Ticker(sym).history(period=period, interval="1d")
+        raw = yf.Ticker(sym).history(period=period, interval="1d", **kw)
     except Stop:
         raise
     except Exception as e:  # noqa: BLE001
@@ -272,54 +287,73 @@ def fetch_pair(sym, period, yf, sleep, process):
     return rows(raw), rows(process(raw)), None
 
 
+NO_DATA = {"verdict": "sin datos", "causes": ["sin datos"], "detail": [], "max_rel": None}
+
+
 def probe_symbol(sym, yf, out, sleep, process, today):
-    """Pide la larga una vez y cada ventana corta justo antes de compararla. Devuelve [(símbolo, ventana, resultado, reglas)]."""
+    """Pide cada referencia (max, 1mo) una vez y cada ventana corta justo después; compara cada corta con cada referencia.
+    Devuelve [(símbolo, ventana, referencia, resultado, reglas)]."""
     out("=== %s ===" % sym)
+    refs = []
+    for ref, kw in REFERENCES:
+        raw_l, long_rows, err = fetch_pair(sym, ref, yf, sleep, process, **kw)
+        if err or not long_rows:
+            out("  %s: %s" % (ref, "excepción " + err if err else "vacía"))
+            refs.append((ref, None, None))
+            continue
+        ld = sorted(long_rows)
+        out("  %s%s: %d barras, de %s a %s" % (ref, " (auto_adjust=False, como v2)" if kw else "", len(ld), ld[0], ld[-1]))
+        refs.append((ref, raw_l, long_rows))
+    if not any(r[2] for r in refs):
+        return [(sym, w, ref, dict(NO_DATA), {}) for w in windows_for(sym) for ref, _, _ in refs]
     results = []
-    raw_l, long_rows, err = fetch_pair(sym, LONG_PERIOD, yf, sleep, process)
-    if err or not long_rows:
-        out("  %s: %s" % (LONG_PERIOD, "excepción " + err if err else "vacía"))
-        return [(sym, w, {"verdict": "sin datos", "causes": ["sin datos"], "detail": [], "max_rel": None}, {}) for w in windows_for(sym)]
-    ld = sorted(long_rows)
-    out("  %s: %d barras, de %s a %s" % (LONG_PERIOD, len(ld), ld[0], ld[-1]))
     for w in windows_for(sym):
         raw_s, short_rows, err = fetch_pair(sym, w, yf, sleep, process)
         if err or not short_rows:
             out("  %s: %s" % (w, "excepción " + err if err else "vacía"))
-            results.append((sym, w, {"verdict": "sin datos", "causes": ["sin datos"], "detail": [], "max_rel": None}, {}))
+            results.extend((sym, w, ref, dict(NO_DATA), {}) for ref, _, _ in refs)
             continue
-        res = compare(short_rows, long_rows, raw_s, raw_l)
-        rules = cut_rules(short_rows, long_rows, int(w[:-1]), today)
         sd = sorted(short_rows)
-        out("  %s: %d barras, de %s a %s -> %s%s" % (w, len(sd), sd[0], sd[-1], res["verdict"],
-                                                    (" (" + ", ".join(res["causes"]) + ")") if res["causes"] and res["verdict"] != "idéntico" else ""))
-        for line in res["detail"][:8]:
-            out("    - " + line)
-        out("    reglas de recorte sin la corta: " + "; ".join("%s %s" % (k, "sí" if v else "no") for k, v in rules.items()))
-        results.append((sym, w, res, rules))
+        out("  %s: %d barras, de %s a %s" % (w, len(sd), sd[0], sd[-1]))
+        for ref, raw_l, long_rows in refs:
+            if not long_rows:
+                results.append((sym, w, ref, dict(NO_DATA), {}))
+                continue
+            res = compare(short_rows, long_rows, raw_s, raw_l)
+            rules = cut_rules(short_rows, long_rows, int(w[:-1]), today) if res["verdict"] != "no cubre" else {}
+            out("    vs %s -> %s%s" % (ref, res["verdict"],
+                                     (" (" + ", ".join(res["causes"]) + ")") if res["causes"] and res["verdict"] not in ("idéntico", "no cubre") else ""))
+            for line in res["detail"][:8]:
+                out("      - " + line)
+            if rules:
+                out("      reglas de recorte sin la corta: " + "; ".join("%s %s" % (k, "sí" if v else "no") for k, v in rules.items()))
+            results.append((sym, w, ref, res, rules))
     return results
 
 
 def report(results, out):
-    """Tabla final y una línea de veredicto por ventana."""
+    """Tabla final y una línea de veredicto por ventana y referencia (`VEREDICTO 8d vs max`, `VEREDICTO 8d vs 1mo`...)."""
     out("")
-    out("| símbolo | ventana | resultado | causas | máx. dif. relativa | recorte por días (> / >=) | por barras |")
-    out("|---|---|---|---|---|---|---|")
-    for sym, w, res, rules in results:
+    out("| símbolo | ventana | referencia | resultado | causas | máx. dif. relativa | recorte por días (> / >=) | por barras |")
+    out("|---|---|---|---|---|---|---|---|")
+    for sym, w, ref, res, rules in results:
         mr = res.get("max_rel")
-        out("| %s | %s | %s | %s | %s | %s / %s | %s |" % (
-            sym, w, res["verdict"], ", ".join(c for c in res["causes"] if res["verdict"] != "idéntico") or "—",
+        out("| %s | %s | %s | %s | %s | %s | %s / %s | %s |" % (
+            sym, w, ref, res["verdict"], ", ".join(c for c in res["causes"] if res["verdict"] not in ("idéntico", "no cubre")) or "—",
             "—" if mr is None else "%.1e" % mr, _yn(rules.get("días >")), _yn(rules.get("días >=")), _yn(rules.get("barras"))))
     out("")
     by_w = collections.OrderedDict()
-    for sym, w, res, rules in results:
-        by_w.setdefault(w, []).append((sym, res, rules))
-    for w, items in by_w.items():
-        done = [(s, r, ru) for s, r, ru in items if r["verdict"] != "sin datos"]
+    for sym, w, ref, res, rules in results:
+        by_w.setdefault((w, ref), []).append((sym, res, rules))
+    for (w, ref), items in by_w.items():
+        uncovered = [s for s, r, _ in items if r["verdict"] == "no cubre"]
+        done = [(s, r, ru) for s, r, ru in items if r["verdict"] not in ("sin datos", "no cubre")]
         same = [s for s, r, _ in done if r["verdict"] == "idéntico"]
         causes = collections.Counter(c for _, r, _ in done for c in r["causes"] if r["verdict"] == "difiere")
         rule_ok = [k for k in ("días >", "días >=", "barras") if done and all(ru.get(k) for _, _, ru in done)]
-        if not done:
+        if not done and uncovered:
+            v = "NO APLICA: la referencia %s no cubre la ventana %s (%d símbolos)" % (ref, w, len(uncovered))
+        elif not done:
             v = "sin datos: no se puede decidir"
         elif len(same) == len(done) and rule_ok:
             v = "RECORTABLE: %d/%d idénticos y la regla «%s» reproduce las fechas en todos" % (len(same), len(done), rule_ok[0])
@@ -327,7 +361,9 @@ def report(results, out):
             v = "valores idénticos en %d/%d, pero NINGUNA regla de recorte reproduce las fechas en todos" % (len(same), len(done))
         else:
             v = "NO recortable tal cual: %d/%d idénticos; difiere por %s" % (len(same), len(done), counts_text(causes))
-        out("VEREDICTO %s vs %s: %s%s" % (w, LONG_PERIOD, v, "" if len(done) == len(items) else " (%d sin datos)" % (len(items) - len(done))))
+        rest = len(items) - len(done) - len(uncovered)
+        out("VEREDICTO %s vs %s: %s%s%s" % (w, ref, v, " (%d sin datos)" % rest if rest else "",
+                                          " (%d no cubiertos)" % len(uncovered) if uncovered and done else ""))
 
 
 def _yn(v):
@@ -349,8 +385,9 @@ def main(argv=None, yf=None, yfdata_cls=None, sleep=time.sleep, out=print, proce
         yf.set_tz_cache_location(tempfile.mkdtemp(prefix="probe-ax08-"))   # caché vacía, como en un runner nuevo
     process = process or default_process
     now = now or datetime.now(timezone.utc)
-    out("sonda AX-08: yfinance %s; %s UTC (%s); %d símbolos; serie larga %s" % (
-        clean_text(getattr(yf, "__version__", "?"), 12), now.strftime("%Y-%m-%d %H:%M"), now.strftime("%A"), len(symbols), LONG_PERIOD))
+    out("sonda AX-08: yfinance %s; %s UTC (%s); %d símbolos; referencias %s" % (
+        clean_text(getattr(yf, "__version__", "?"), 12), now.strftime("%Y-%m-%d %H:%M"), now.strftime("%A"), len(symbols),
+        " y ".join("%s%s" % (r, " (auto_adjust=False)" if kw else "") for r, kw in REFERENCES)))
     counter = Counter(yfdata_cls, MAX_HTTP)
     results, stopped = [], None
     try:
@@ -365,7 +402,7 @@ def main(argv=None, yf=None, yfdata_cls=None, sleep=time.sleep, out=print, proce
     report(results, out)
     out("RESUMEN: %d comparaciones; peticiones HTTP a Yahoo: %d (%s)%s" % (
         len(results), counter.total, counts_text(counter.by), "; PARADA: " + stopped if stopped else ""))
-    return 0 if any(r["verdict"] != "sin datos" for _, _, r, _ in results) and not stopped else 1
+    return 0 if any(r["verdict"] not in ("sin datos", "no cubre") for _, _, _, r, _ in results) and not stopped else 1
 
 
 if __name__ == "__main__":
