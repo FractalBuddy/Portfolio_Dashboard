@@ -374,7 +374,8 @@ No incluye el índice de altcoins ni el staking de v1.
 <!-- /ejemplo -->
 
 ### `health.json`
-Contadores del run (`yahoo_requests` = peticiones reales a Yahoo incluidos reintentos; `yahoo_calls` = llamadas de la aplicación), problemas y el **estado de cada símbolo**
+Contadores del run (`yahoo_requests` = llamadas espaciadas a yfinance, incluidos reintentos: **no** son peticiones HTTP, porque cada llamada hace de 1 a 3 peticiones
+reales (zona horaria, datos, `info`…); la cifra real de peticiones HTTP a Yahoo es `run.yahoo_http.total`, ver abajo; `yahoo_calls` = llamadas de la aplicación), problemas y el **estado de cada símbolo**
 (`symbols`), que el run siguiente lee para decidir qué toca refrescar. Un cliente puede mirar `counts.published` y `problems` para avisar de datos degradados.
 
 **`run.yahoo_http` (opcional, IMPL1, aditivo).** Peticiones HTTP **reales** a Yahoo del run (lo que sale por yfinance, contado en `YfData.get/post`;
