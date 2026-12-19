@@ -24,6 +24,7 @@ import re
 from datetime import date, datetime, timezone
 
 import feed_v2_common as c
+import sanity_check_v2 as sc      # solo biblioteca estándar; el generador usa las MISMAS reglas que el validador (PROFILE_SPEC) para no publicar lo que este rechaza
 
 PROFILE_REFRESH_DAYS = 7           # cadencia semanal
 NON_EQUITY_RECHECK_DAYS = 90       # ETF, fondos...: se vuelve a mirar el tipo cada 90 días
@@ -79,6 +80,29 @@ def _price(info):
         if v is not None and v > 0:
             return v
     return None
+
+
+def drop_invalid_fields(doc, today):
+    """Quita de `doc` cada campo que `sanity_check_v2.PROFILE_SPEC` rechazaría (rango, positividad, tipo, no finito), usando el propio validador: no hay
+    rangos duplicados aquí, así que generador y validador no pueden divergir. Criterio del dueño: dato incoherente -> el campo no aparece (nunca se
+    corrige, se redondea hacia arriba ni se rellena). El bloque que se queda sin campos (o sin una clave obligatoria, p. ej. market_cap) no se publica.
+    Un error que no apunta a un campo de un bloque (cabecera: schema, s, as_of...) no se toca: el validador lo seguirá parando. Modifica `doc`."""
+    ctx = sc.Ctx([], today)
+    for _ in range(sum(len(v) for v in doc.values() if isinstance(v, dict)) + len(doc) + 1):         # cada vuelta quita algo: termina siempre
+        bad = sc.PROFILE_SPEC(doc, ctx)
+        if not bad:
+            return doc
+        parts = bad.split(": ", 2)
+        blk = parts[0]
+        if blk not in sc.PROFILE_BLOCKS or not isinstance(doc.get(blk), dict):
+            return doc
+        if len(parts) == 3 and parts[1] in doc[blk] and parts[1] != "currency":
+            del doc[blk][parts[1]]
+            if not [k for k in doc[blk] if k != "currency"]:
+                del doc[blk]
+        else:
+            del doc[blk]                                                         # falta una clave obligatoria (divisa, capitalización) o es ilegible
+    return doc
 
 
 def build_doc(sym, prof, info, today, registry_currency=None):
@@ -169,6 +193,7 @@ def build_doc(sym, prof, info, today, registry_currency=None):
         block.pop("earningsTimestampEnd")
     if block:
         doc["calendar"] = block
+    drop_invalid_fields(doc, today)                                              # lo que PROFILE_SPEC rechazaría (p. ej. pb 0.004 -> 0.0 tras round) no sale
     if not any(k in doc for k in ("profile", "valuation", "price", "per_share", "financials", "stats", "calendar")):
         return None                                                              # una acción sin nada publicable: no se escribe (se conserva lo anterior)
     return doc
