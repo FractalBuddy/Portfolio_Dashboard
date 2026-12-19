@@ -310,6 +310,23 @@ def shard_path(sym):
     return "s/%s/manifest.json" % sym
 
 
+# IMPL2: historial diario propio de cripto (uno por id de CoinGecko), su trozo de manifiesto y el índice de altcoins en sombra. Aditivos.
+COIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._\-]{0,79}$")
+CRYPTO_HIST_GROUP = "crypto/h"                 # clave del grupo en manifest-root.json `groups`
+CRYPTO_HIST_SHARD = "crypto/h-manifest.json"   # trozo de manifiesto del grupo (fuera de crypto/h/ para que ningún id pueda chocar con él)
+ALTCOIN_PATH = "crypto/altcoin_season.json"
+
+
+def safe_coin_id(cid):
+    """Id de CoinGecko admisible como nombre de fichero: regex, sin `..` ni punto final."""
+    return isinstance(cid, str) and COIN_ID_RE.fullmatch(cid) is not None and ".." not in cid and not cid.endswith(".")
+
+
+def crypto_hist_path(cid):
+    assert safe_coin_id(cid)
+    return "crypto/h/%s.json" % cid
+
+
 # Manifiesto (MANIFEST_ESCALA). Dos formatos que conviven, los dos dentro de schema 2:
 #   formato 1  `manifest.json`: ruta -> bytes + sha256 de TODOS los ficheros de datos. Lo que lee hoy el cliente; crece ~1,3 KB por símbolo.
 #   formato 2  `manifest-root.json` (ficheros globales + huella del trozo de cada símbolo, ~0,1 KB por símbolo) y `s/<SYM>/manifest.json` (los ficheros de
@@ -317,7 +334,7 @@ def shard_path(sym):
 # Ningún manifiesto se lista a sí mismo ni a los otros: los dos formatos describen el mismo conjunto de ficheros de DATOS.
 MANIFEST_FORMAT = 2
 MANIFEST_ROOT = "manifest-root.json"
-MANIFEST_KINDS = ("manifest", "manifest_root", "manifest_shard")
+MANIFEST_KINDS = ("manifest", "manifest_root", "manifest_shard", "crypto_hist_shard")
 
 _SYM_PART = r"[A-Za-z0-9.^=\-]{1,15}"
 PATH_RES = {
@@ -329,6 +346,9 @@ PATH_RES = {
     "daily": re.compile(r"^s/(%s)/d/(\d{4})\.json$" % _SYM_PART),
     "intraday": re.compile(r"^s/(%s)/i\.json$" % _SYM_PART),
     "crypto": re.compile(r"^crypto/latest\.json$"),
+    "crypto_hist": re.compile(r"^crypto/h/([a-z0-9][a-z0-9._\-]{0,79})\.json$"),
+    "crypto_hist_shard": re.compile(r"^crypto/h-manifest\.json$"),
+    "altcoin": re.compile(r"^crypto/altcoin_season\.json$"),
     "macro": re.compile(r"^macro\.json$"),
     "news": re.compile(r"^news\.json$"),
     "health": re.compile(r"^health\.json$"),
@@ -346,6 +366,8 @@ def classify_path(rel):
         sym = m.group(1) if kind in ("latest", "daily", "intraday", "manifest_shard") else None
         if sym is not None and not safe_symbol(sym):
             return None
+        if kind == "crypto_hist" and not safe_coin_id(m.group(1)):
+            return None
         year = int(m.group(2)) if kind == "daily" else None
         if year is not None and not (YEAR_MIN <= year <= YEAR_MAX):
             return None
@@ -361,6 +383,8 @@ MAX_BYTES = {
     "index": 120_000, "manifest": 600_000, "latest": 8_000, "daily": 90_000, "intraday": 60_000,
     "crypto": 400_000, "macro": 250_000, "news": 120_000, "health": 200_000,
     "manifest_root": 600_000, "manifest_shard": 4_000,
+    # IMPL2: 400 puntos de ~33 B (~13 KB) por moneda; el trozo del grupo ~125 B por fichero (160 como mucho: ~20 KB); el índice ~150 B.
+    "crypto_hist": 24_000, "crypto_hist_shard": 40_000, "altcoin": 2_000,
 }
 MAX_SITE_BYTES = 120_000_000
 MAX_SITE_FILES = 12_000

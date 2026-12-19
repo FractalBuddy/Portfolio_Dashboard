@@ -62,6 +62,13 @@ MAX_INTRADAY_BARS = 800
 UNPUBLISHED_ALERT_FRACTION = 0.10  # más de este % de los símbolos activos del registro sin publicar = aviso a Healthchecks (menos: solo ::warning::)
 FAIL_CLASSES = ("empty", "http_error", "timeout", "parse", "unit", "suspect")      # = feed_v2.FAIL_CLASSES (el validador no importa el generador)
 DROP_REASONS = ("close_missing", "close_not_finite", "close_le_0", "spike", "price_range", "unknown")      # = feed_v2.DROP_REASONS
+# IMPL2 (= crypto_history.py, que el validador no importa): historial cripto propio y altcoin season en sombra
+CRYPTO_HIST_MAX_POINTS = 400     # = CRYPTO_HISTORY_MAX_DAYS
+CRYPTO_HIST_MAX_FILES = 160      # = CRYPTO_HISTORY_MAX_FILES
+ALT_WINDOW_DAYS = 90             # = fm.ALT_WINDOW_DAYS
+ALT_TOP_N = 50                   # = fm.ALT_TOP_N
+ALT_MIN_COINS = 30               # = fm.ALT_MIN_COINS
+INDEX_STATUSES = ("ok", "insufficient_history")
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -312,6 +319,9 @@ HEALTH_SPEC = obj({
                 # IMPL1 (P1 = A): aditivo y opcional (los health.json anteriores no lo llevan)
                 "yahoo_http": obj({"total": integer(0, 10**6), "by_kind": mapping(_YAHOO_KIND_RE, integer(0, 10**6), 30)})},
                required={"duration_s", "yahoo_calls", "yahoo_requests", "http_requests", "yahoo_rate_limited", "yahoo_abandoned", "budget_exhausted"}),
+    # IMPL2: aditivo y opcional. Resumen del historial cripto propio (sin la comparación con v1, que va solo al log).
+    "crypto_history": obj({"coins": integer(0, CRYPTO_HIST_MAX_FILES), "days_min": integer(0, CRYPTO_HIST_MAX_POINTS, nullable=True),
+                           "days_median": integer(0, CRYPTO_HIST_MAX_POINTS, nullable=True), "index_status": enum(*INDEX_STATUSES, "none")}),
     "counts": obj({k: integer(0, 10**6) for k in ("due", "updated", "failed", "carried_stale", "deferred", "backfilled", "unit_mismatch",
                                                     "crypto", "outage", "registry", "published", "rebased", "suspect", "dropped_bars")}),
     "problems": obj({**{k: seq(symbol, 40) for k in ("rebased", "deferred", "frozen", "suspect")},
@@ -324,7 +334,8 @@ HEALTH_SPEC = obj({
                                           "last_ok": stamp, "last_try": stamp, "tier": enum(*c.TIERS), "dropped": seq(day(), 50),
                                           "dropped_why": mapping(_DATE_RE, enum(*DROP_REASONS), 50)},
                                          required={"status", "fail_streak", "tier"}),
-                       c.MAX_REGISTRY_SYMBOLS)})
+                       c.MAX_REGISTRY_SYMBOLS)},
+    required={"schema", "generated_at", "run", "counts", "problems", "symbols"})
 _PATH_KEY_RE = re.compile(r"^[A-Za-z0-9._^=/\-]{1,120}$")
 _DIGEST = obj({"bytes": integer(0, 10**9), "sha256": text(64, _SHA_RE)})
 MANIFEST_SPEC = obj({
@@ -335,11 +346,28 @@ MANIFEST_FORMAT_V = lambda v, ctx: None if v == c.MANIFEST_FORMAT else "manifest
 MAX_FILES_PER_SHARD = 16                                              # 10 años + latest + intradía = 12; margen sin dejar pasar un trozo desbocado
 MANIFEST_ROOT_SPEC = obj({
     "schema": SCHEMA_V, "manifest_format": MANIFEST_FORMAT_V, "generated_at": stamp, "total_bytes": integer(0, 10**10),
-    "files": mapping(_PATH_KEY_RE, _DIGEST, 20), "symbols": mapping(c.SYMBOL_RE, _DIGEST, c.MAX_REGISTRY_SYMBOLS)})
+    "files": mapping(_PATH_KEY_RE, _DIGEST, 20), "symbols": mapping(c.SYMBOL_RE, _DIGEST, c.MAX_REGISTRY_SYMBOLS),
+    # IMPL2: aditivo y opcional; hoy un solo grupo, el historial cripto (crypto/h/ -> crypto/h-manifest.json)
+    "groups": mapping(re.compile(r"^%s$" % re.escape(c.CRYPTO_HIST_GROUP)), _DIGEST, 1)},
+    required={"schema", "manifest_format", "generated_at", "total_bytes", "files", "symbols"})
 MANIFEST_SHARD_SPEC = obj({
     "schema": SCHEMA_V, "manifest_format": MANIFEST_FORMAT_V, "s": symbol, "files": mapping(_PATH_KEY_RE, _DIGEST, MAX_FILES_PER_SHARD)})
+CRYPTO_HIST_SHARD_SPEC = obj({
+    "schema": SCHEMA_V, "manifest_format": MANIFEST_FORMAT_V, "group": enum(c.CRYPTO_HIST_GROUP),
+    "files": mapping(re.compile(r"^crypto/h/[a-z0-9][a-z0-9._\-]{0,79}\.json$"), _DIGEST, CRYPTO_HIST_MAX_FILES)})
+_POINT_SRC = ("r", "b")
+CRYPTO_HIST_SPEC = obj({
+    "schema": SCHEMA_V, "id": text(80, _COIN_ID_RE), "symbol": text(15, _COIN_SYM_RE), "currency": enum("USD"), "unit": enum("currency"),
+    "points": lambda v, ctx: None if isinstance(v, list) and 0 < len(v) <= CRYPTO_HIST_MAX_POINTS else "no es una lista de 1 a %d puntos" % CRYPTO_HIST_MAX_POINTS,
+    "as_of": day(), "backfill": day(), "out_since": day()},
+    required={"schema", "id", "symbol", "currency", "unit", "points", "as_of"})
+ALTCOIN_SPEC = obj({
+    "schema": SCHEMA_V, "as_of": day(), "window_days": integer(ALT_WINDOW_DAYS, ALT_WINDOW_DAYS), "n": integer(0, ALT_TOP_N),
+    "beat_btc": integer(0, ALT_TOP_N), "index": integer(0, 100), "status": enum(*INDEX_STATUSES)},
+    required={"schema", "as_of", "window_days", "n", "status"})
 SPECS = {"index": INDEX_SPEC, "latest": LATEST_SPEC, "crypto": CRYPTO_SPEC, "macro": MACRO_SPEC, "news": NEWS_SPEC, "health": HEALTH_SPEC,
-         "manifest": MANIFEST_SPEC, "manifest_root": MANIFEST_ROOT_SPEC, "manifest_shard": MANIFEST_SHARD_SPEC}
+         "manifest": MANIFEST_SPEC, "manifest_root": MANIFEST_ROOT_SPEC, "manifest_shard": MANIFEST_SHARD_SPEC,
+         "crypto_hist_shard": CRYPTO_HIST_SHARD_SPEC, "altcoin": ALTCOIN_SPEC}
 
 
 def _no_constant(name):
@@ -384,6 +412,9 @@ def scan_files(site, ctx):
             files[rel] = (kind, sym, year, size)
     if len(files) > c.MAX_SITE_FILES:
         ctx.err("demasiados ficheros (%d > %d)" % (len(files), c.MAX_SITE_FILES))
+    n_hist = sum(1 for v in files.values() if v[0] == "crypto_hist")
+    if n_hist > CRYPTO_HIST_MAX_FILES:
+        ctx.err("demasiados ficheros de historial cripto (%d > %d)" % (n_hist, CRYPTO_HIST_MAX_FILES))
     if total > c.MAX_SITE_BYTES:
         ctx.err("el sitio pesa %d bytes (máx. %d)" % (total, c.MAX_SITE_BYTES))
     return files, total
@@ -471,6 +502,51 @@ def check_intraday_doc(doc, sym, ctx, where):
         ctx.err("%s: horas repetidas o desordenadas" % where)
     elif max(doc["t"])[:10] > (ctx.today + dt.timedelta(days=MAX_FUTURE_DAYS)).isoformat():
         ctx.err("%s: barras con fecha futura" % where)
+
+
+def check_crypto_hist_doc(doc, rel, ctx):
+    """crypto/h/<id>.json (IMPL2): esquema, id = el de la ruta, puntos [fecha, precio finito > 0, "r"|"b"] con fechas estrictamente crecientes (sin
+    repetidas ni desordenadas), no futuras, y as_of = la última."""
+    bad = CRYPTO_HIST_SPEC(doc, ctx)
+    if bad:
+        ctx.err("%s: %s" % (rel, bad))
+        return
+    if rel != "crypto/h/%s.json" % doc["id"] or not c.safe_coin_id(doc["id"]):
+        ctx.err("%s: id no coincide con la ruta o no es admisible" % rel)
+    last, problems = None, set()
+    for p in doc["points"]:
+        if not (isinstance(p, list) and len(p) == 3):
+            problems.add("punto con forma inválida")
+            continue
+        d = _parse_day(p[0])
+        if d is None or d < MIN_DATE:
+            problems.add("fecha ilegible")
+            continue
+        if d > ctx.limit_day:
+            problems.add("fecha futura")
+        if last is not None and d <= last:
+            problems.add("fechas repetidas o desordenadas")
+        last = d
+        if not (c.finite(p[1]) and 1e-12 <= p[1] <= 1e10):
+            problems.add("precio no finito, no positivo o fuera de rango")
+        if p[2] not in _POINT_SRC:
+            problems.add("origen del punto desconocido")
+    if last is not None and doc["as_of"] != last.isoformat():
+        problems.add("as_of distinto de la fecha del último punto")
+    for p in sorted(problems):
+        ctx.err("%s: %s" % (rel, p))
+
+
+def check_altcoin_doc(doc, ctx):
+    """crypto/altcoin_season.json (IMPL2): `index` y `beat_btc` solo con status ok (y entonces n >= ALT_MIN_COINS e index = round(100·beat/n))."""
+    rel = c.ALTCOIN_PATH
+    if doc.get("status") == "ok":
+        if not all(k in doc for k in ("index", "beat_btc")) or doc["n"] < ALT_MIN_COINS or doc["beat_btc"] > doc["n"]:
+            ctx.err("%s: status ok sin index/beat_btc o con n < %d" % (rel, ALT_MIN_COINS))
+        elif doc["index"] != int(round(doc["beat_btc"] / doc["n"] * 100)):
+            ctx.err("%s: index no es el %% de beat_btc sobre n" % rel)
+    elif "index" in doc or "beat_btc" in doc:
+        ctx.err("%s: sin historia suficiente no se publica index ni beat_btc" % rel)
 
 
 def check_latest_doc(doc, sym, ctx, where):
@@ -597,6 +673,7 @@ def check_continuity(site, prev, new_manifest_files, latest_new, ctx):
 def check_site(site, registry, prev=None, *, today=None, allow_regression=False, expect_prev=False, lists=None):
     """Devuelve (errores, avisos): listas de textos de una línea. Sin errores = publicable."""
     ctx = Ctx(registry, today or dt.datetime.now(dt.timezone.utc).date(), allow_regression, lists)
+    ctx.site = site
     if not os.path.isdir(site):
         return ["el sitio %s no existe" % _line(site)[:80]], []
     files, _total = scan_files(site, ctx)
@@ -625,6 +702,8 @@ def check_site(site, registry, prev=None, *, today=None, allow_regression=False,
                     ctx.err("%s: %s" % (rel, bad))
                 elif kind == "manifest_shard":
                     shards[sym] = doc
+                elif kind == "altcoin":
+                    check_altcoin_doc(doc, ctx)
             if kind not in c.MANIFEST_KINDS:
                 _scan_strings(doc, rel, ctx)
             if kind != "manifest_shard":
@@ -638,6 +717,9 @@ def check_site(site, registry, prev=None, *, today=None, allow_regression=False,
                 daily_years.setdefault(sym, set()).add(year)
                 if year == max(daily_years[sym]):
                     daily_last[sym] = bars[-1]
+        elif kind == "crypto_hist":
+            check_crypto_hist_doc(doc, rel, ctx)
+            _scan_strings(doc, rel, ctx)
         elif kind == "intraday":
             check_intraday_doc(doc, sym, ctx, rel)
             if ctx.reg[sym]["tier"] != "hot":
@@ -811,7 +893,9 @@ def _check_manifest_v2(root, shards, mf, files, digests, ctx):
     if not isinstance(root, dict) or not isinstance(root.get("files"), dict) or not isinstance(root.get("symbols"), dict):
         return                                                              # falta (error aparte) o esquema inválido (ya es error)
     data = _data_files(files)
-    want_glob = {r for r in data if files[r][1] is None}
+    hist = {r for r in data if files[r][0] == "crypto_hist"}
+    want_glob = {r for r in data if files[r][1] is None and r not in hist}
+    _check_hist_group(root, hist, files, digests, ctx)
     by_sym = {}
     for r in data:
         if files[r][1] is not None:
@@ -860,6 +944,32 @@ def _check_manifest_v2(root, shards, mf, files, digests, ctx):
         ctx.err("manifest-root.json: total_bytes no coincide con los ficheros de datos")
     if isinstance(mf, dict) and root.get("generated_at") != mf.get("generated_at"):
         ctx.err("manifest-root.json: generated_at distinto del de manifest.json (los dos formatos deben ser del mismo run)")
+
+
+def _check_hist_group(root, hist, files, digests, ctx):
+    """IMPL2: con ficheros en crypto/h/, la raíz lleva `groups` = {"crypto/h": huella real de crypto/h-manifest.json} y ese trozo lista exactamente esos
+    ficheros con su huella real; sin ellos, ni `groups` ni trozo."""
+    groups = root.get("groups")
+    has_shard = c.CRYPTO_HIST_SHARD in files
+    if not hist:
+        if groups or has_shard:
+            ctx.err("manifest-root.json: grupo del historial cripto sin ficheros en crypto/h/")
+        return
+    if not has_shard or not isinstance(groups, dict) or set(groups) != {c.CRYPTO_HIST_GROUP}:
+        ctx.err("manifest-root.json: falta el grupo %s o su trozo %s" % (c.CRYPTO_HIST_GROUP, c.CRYPTO_HIST_SHARD))
+        return
+    if digests[c.CRYPTO_HIST_SHARD] != groups[c.CRYPTO_HIST_GROUP]:
+        ctx.err("manifest-root.json: la huella del grupo %s no coincide con su trozo" % c.CRYPTO_HIST_GROUP)
+    try:
+        sh = read_json(os.path.join(ctx.site, *c.CRYPTO_HIST_SHARD.split("/")))
+    except (OSError, ValueError):
+        return                                                              # ilegible: ya es error
+    if not isinstance(sh, dict) or not isinstance(sh.get("files"), dict):
+        return
+    if set(sh["files"]) != hist:
+        ctx.err("%s no lista exactamente los ficheros de crypto/h/" % c.CRYPTO_HIST_SHARD)
+    elif any(digests[r] != v for r, v in sh["files"].items()):
+        ctx.err("%s: ficheros que no coinciden (bytes o sha256)" % c.CRYPTO_HIST_SHARD)
 
 
 def _check_headroom(files, n_registry, ctx):

@@ -289,7 +289,11 @@ def test_cripto_una_llamada_de_250_y_campos_validados(world, tmp_path, monkeypat
                                                  coin(903, name="<script>alert(1)</script>"), "basura", coin(904, current_price="1e500")]
     monkeypatch.setattr(fm, "_cg_markets", cg)
     out, run = gen(tmp_path, "s1")
-    assert len(seen) == 1 and seen[0]["per_page"] == 250 and seen[0]["vs_currency"] == "usd"
+    # REQUISITO CAMBIADO (IMPL2): el lote del top sigue siendo UNA llamada; además, una vez al día UTC, el altcoin season en sombra pide las 4 categorías
+    # de exclusión de v1 (fm._alt_excluded_ids). Ninguna otra llamada a /coins/markets.
+    lots = [p for p in seen if "category" not in p]
+    assert len(lots) == 1 and lots[0]["per_page"] == 250 and lots[0]["vs_currency"] == "usd"
+    assert sorted(p["category"] for p in seen if "category" in p) == sorted(fm.ALT_EXCLUDE_CATEGORIES)
     cr = jl(out, "crypto/latest.json")
     assert (cr["currency"], cr["unit"], cr["count"]) == ("USD", "currency", 250) and len(cr["coins"]) == 250
     assert cr["coins"][0] == {"id": "coin-0", "symbol": "C0", "name": "Coin 0", "rank": 1, "price": 1.5, "change_24h_pct": 1.23,
@@ -438,7 +442,8 @@ def test_noticias_cripto_filtradas_por_el_registro_publico(world, tmp_path, monk
 def test_health_lleva_peticiones_estado_y_problemas(world, tmp_path):
     out, run = gen(tmp_path, "s1")
     h = jl(out, "health.json")
-    assert set(h) == {"schema", "generated_at", "run", "counts", "problems", "symbols"}
+    # REQUISITO CAMBIADO (IMPL2): clave nueva, aditiva, `crypto_history` (resumen del historial cripto propio) al final.
+    assert list(h) == ["schema", "generated_at", "run", "counts", "problems", "symbols", "crypto_history"]
     assert h["run"]["yahoo_calls"] == len(world.calls) and h["counts"]["registry"] == 9 and h["counts"]["published"] == 7
     assert set(h["symbols"]["AAPL"]) == {"status", "fail_streak", "last_ok", "last_try", "tier"}
     assert set(h["problems"]) == {"unit_mismatch", "failed", "rebased", "deferred", "frozen", "suspect", "dropped_bars"}

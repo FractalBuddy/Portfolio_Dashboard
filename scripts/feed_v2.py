@@ -23,6 +23,7 @@ alternative.me, CoinGecko, RSS):
   * Además: cripto (CoinGecko, hasta 250 por lote), macro (FX, tipos, IPC, VIX, Fear & Greed, calendario), noticias y salud del run.
 
 Salida (todo bajo --out): index.json, s/<SYM>/{latest.json,d/<AAAA>.json,i.json}, crypto/latest.json, macro.json, news.json, health.json,
+crypto/h/<id>.json + crypto/altcoin_season.json (IMPL2: historial cripto propio y altcoin season en sombra, ver crypto_history.py),
 manifest.json (formato 1: ruta -> bytes + sha256 de todo lo anterior) y, aditivo desde MANIFEST_ESCALA, manifest-root.json + s/<SYM>/manifest.json
 (formato 2: el mismo contenido partido por símbolo). El workflow lo valida con `sanity_check_v2.py` y lo publica con deploy-pages.
 """
@@ -41,6 +42,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
+import crypto_history as ch
 import feed_v2_common as c
 import fetch_market_data as fm
 
@@ -312,6 +314,8 @@ class Run:
         self.stop = False
         self.backfills = 0
         self.unit_seen = {}            # símbolo -> {registro, yahoo} del desajuste de unidad de este run
+        self.crypto_rows = []          # filas crudas de /coins/markets de ESTE run ([] si CoinGecko falló): alimentan el historial cripto (IMPL2)
+        self.crypto_history = None     # resumen para health.json (IMPL2); None = no se generó nada
         self.prev_state = self._load_prev_state()
 
     # -- E/S -----------------------------------------------------------------------------------------------------------------
@@ -696,6 +700,7 @@ class Run:
                 log("  ! cripto del registro que no aparece en el lote de CoinGecko (dormant, not_listed): %s" % miss[:10])
             self.stats["crypto"] = len(coins)
             self.crypto_coins = coins
+            self.crypto_rows = [r for r in rows[:CRYPTO_TOP_N] if isinstance(r, dict)]
             return
         except Exception as e:                                               # noqa: BLE001
             log("  ! cripto: %s" % type(e).__name__)
@@ -708,6 +713,98 @@ class Run:
             self.emit(rel, old)
             self.crypto_coins = old["coins"]
             self.stats["crypto_stale"] = 1
+
+    # -- Historial cripto propio y altcoin season en sombra (IMPL2) ----------------------------------------------------------
+    def prev_coin_ids(self):
+        d = self.prev_path(c.CRYPTO_HIST_GROUP)
+        if not d or not os.path.isdir(d):
+            return []
+        out = []
+        for name in sorted(os.listdir(d)):
+            cid = name[:-5] if name.endswith(".json") else None
+            if cid and c.safe_coin_id(cid):
+                out.append(cid)
+        return out
+
+    def build_crypto_history(self):
+        """Alimenta crypto/h/<id>.json con el lote de /coins/markets de ESTE run (cero peticiones nuevas), rellena hacia atrás unas pocas monedas por run
+        con /market_chart y calcula una vez al día crypto/altcoin_season.json. Si CoinGecko falló en este run, todo lo anterior se conserva tal cual."""
+        prev_ids = self.prev_coin_ids()
+        states, bad = {}, []
+        for cid in prev_ids:
+            st = ch.load_doc(self.read_prev(c.crypto_hist_path(cid)), cid)
+            if st is None:
+                bad.append(cid)
+            else:
+                states[cid] = st
+        if bad:
+            log("  ! historial cripto: %d ficheros del sitio anterior ilegibles o inválidos (se descartan): %s" % (len(bad), bad[:5]))
+        rows = self.crypto_rows
+        alt_status = None
+        if not rows:                                                           # CoinGecko falló: nada nuevo, se copia lo anterior byte a byte
+            for cid in states:
+                self.copy_prev(c.crypto_hist_path(cid))
+            if self.copy_prev(c.ALTCOIN_PATH):
+                old = self.read_prev(c.ALTCOIN_PATH)
+                alt_status = old.get("status") if isinstance(old, dict) else None
+            docs = [ch.make_doc(cid, st, self.today) for cid, st in states.items()]
+            self.crypto_history = dict(ch.coverage([d for d in docs if d]), index_status=alt_status if alt_status in ch.INDEX_STATUSES else "none")
+            log("  ~ historial cripto: CoinGecko no respondió; se conservan %d monedas sin puntos nuevos" % len(states))
+            return
+        syms = {co["id"]: co["symbol"] for co in self.crypto_coins}             # ya validados por normalize_coins
+        chosen = [cid for cid in ch.select(rows) if cid in syms]                 # (una fila que normalize_coins descarta no entra: no se pediría en vano)
+        prices = ch.fresh_prices(self.crypto_coins, self.today)
+        today = self.today.isoformat()
+        added = 0
+        for cid in chosen:
+            st = states.setdefault(cid, {"symbol": "", "points": {}, "backfill": None, "out_since": None})
+            st["out_since"] = None
+            st["symbol"] = syms[cid]
+            if cid in prices:
+                st["points"][today] = (prices[cid][1], "r")                     # el último run del día sustituye al anterior
+                added += 1
+        retired = []
+        for cid, st in states.items():
+            if cid in chosen:
+                continue
+            st["out_since"] = st.get("out_since") or today
+            if (self.today - ch.parse_day(st["out_since"])).days >= ch.CRYPTO_HISTORY_RETIRE_DAYS:
+                retired.append(cid)
+        extra = len(states) - len(retired) - ch.CRYPTO_HISTORY_MAX_FILES
+        if extra > 0:
+            leaving = sorted((st["out_since"], cid) for cid, st in states.items() if st.get("out_since") and cid not in retired)
+            retired += [cid for _, cid in leaving[:extra]]
+        for cid in retired:
+            del states[cid]
+        bf = ch.backfill(states, chosen, self.today)
+        docs = []
+        for cid in sorted(states):
+            doc = ch.make_doc(cid, states[cid], self.today)
+            if doc and doc["symbol"]:
+                self.emit(c.crypto_hist_path(cid), doc)
+                docs.append(doc)
+        alt = self.build_altcoin(rows, states)
+        alt_status = alt.get("status") if isinstance(alt, dict) else None
+        self.crypto_history = dict(ch.coverage(docs), index_status=alt_status if alt_status in ch.INDEX_STATUSES else "none")
+        log("  historial cripto: %d monedas (%d con punto de hoy), %d retiradas; relleno: %d de %d llamadas%s; cobertura mín./mediana %s/%s días" % (
+            len(docs), added, len(retired), bf["done"], bf["calls"], (", parado (%s)" % bf["stopped"]) if bf["stopped"] else "",
+            self.crypto_history["days_min"], self.crypto_history["days_median"]))
+
+    def build_altcoin(self, rows, states):
+        """crypto/altcoin_season.json: una vez al día UTC, sobre el último día CERRADO (ayer). Si el del sitio anterior ya es de ayer, se copia tal cual."""
+        as_of = self.today - timedelta(days=1)
+        old = self.read_prev(c.ALTCOIN_PATH)
+        if isinstance(old, dict) and old.get("as_of") == as_of.isoformat() and old.get("status") in ch.INDEX_STATUSES and self.copy_prev(c.ALTCOIN_PATH):
+            doc = old
+        else:
+            doc = ch.altcoin_index(rows, states, fm._alt_excluded_ids(), as_of)        # 4 llamadas a CoinGecko (categorías), una vez al día
+            self.emit(c.ALTCOIN_PATH, doc)
+        v1 = ch.v1_altcoin(os.environ["FEED_V1_PATH"]) if os.environ.get("FEED_V1_PATH") else None
+        log("  altcoin season (sombra, 90 d a %s): propio %s (n=%s, superan a BTC %s, %s) | v1: %s" % (
+            doc["as_of"], doc.get("index", "—"), doc.get("n"), doc.get("beat_btc", "—"), doc.get("status"),
+            "%s (n=%s, superan %s%s)" % (v1.get("value"), v1.get("total"), v1.get("outperforming"), ", stale" if v1.get("stale") else "") if v1
+            else "no disponible en este run (FEED_V1_PATH sin fijar o ilegible)"))
+        return doc
 
     # -- Macro ---------------------------------------------------------------------------------------------------------------
     def fx_usd(self):
@@ -800,6 +897,8 @@ class Run:
         yh = yahoo_http_doc(getattr(self, "yahoo_http", None))
         if yh is not None:                                                     # IMPL1 (P1 = A): aditivo, al final de `run`
             doc["run"]["yahoo_http"] = yh
+        if self.crypto_history is not None:                                    # IMPL2: aditivo, clave nueva al final
+            doc["crypto_history"] = self.crypto_history
         self.emit("health.json", doc)
 
     def _digest(self, rel):
@@ -824,17 +923,24 @@ class Run:
     def build_sharded_manifest(self, files, total):
         """Formato 2. Un trozo por símbolo con ficheros, SIN generated_at (mismos ficheros => mismos bytes => misma huella en la raíz: el cliente solo pide
         los trozos que cambiaron). La raíz lleva los ficheros globales y la huella (bytes + sha256) de cada trozo."""
-        glob, by_sym = {}, {}
+        glob, by_sym, hist = {}, {}, {}
         for rel, v in files.items():                                       # `files` ya va ordenado por ruta: salida determinista
-            sym = c.classify_path(rel)[1]
+            kind, sym, _y = c.classify_path(rel)
+            if kind == "crypto_hist":
+                hist[rel] = v                                                  # IMPL2: grupo propio, no va a `files` de la raíz
+                continue
             (by_sym.setdefault(sym, {}) if sym else glob)[rel] = v
         symbols = {}
         for sym in sorted(by_sym):
             rel = c.shard_path(sym)
             self.emit(rel, {"schema": c.SCHEMA, "manifest_format": c.MANIFEST_FORMAT, "s": sym, "files": by_sym[sym]})
             symbols[sym] = self._digest(rel)
-        self.emit(c.MANIFEST_ROOT, {"schema": c.SCHEMA, "manifest_format": c.MANIFEST_FORMAT, "generated_at": self.generated_at, "total_bytes": total,
-                                    "files": glob, "symbols": symbols})
+        root = {"schema": c.SCHEMA, "manifest_format": c.MANIFEST_FORMAT, "generated_at": self.generated_at, "total_bytes": total,
+                "files": glob, "symbols": symbols}
+        if hist:                                                               # IMPL2: `groups` aditivo; sin historial cripto, la raíz es la de antes
+            self.emit(c.CRYPTO_HIST_SHARD, {"schema": c.SCHEMA, "manifest_format": c.MANIFEST_FORMAT, "group": c.CRYPTO_HIST_GROUP, "files": hist})
+            root["groups"] = {c.CRYPTO_HIST_GROUP: self._digest(c.CRYPTO_HIST_SHARD)}
+        self.emit(c.MANIFEST_ROOT, root)
 
 
 _LINK_OK_RE = re.compile(r"^https?://[^\s<>\"'\x00-\x1f\x7f]{1,990}$", re.I)
@@ -944,6 +1050,7 @@ def generate(registry, out, prev=None, now=None, force_all=False, lists=None):
     with Counting() as http, fm.YahooHttpCount() as yhttp:
         run.run_symbols()
         run.build_crypto()
+        run.build_crypto_history()
         run.build_macro()
         run.build_news()
     run.yahoo_http = yhttp
