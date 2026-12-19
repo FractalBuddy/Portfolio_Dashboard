@@ -237,27 +237,29 @@ def run_probe(argv=(), yf=None, sleeps=None):
 
 
 def test_sonda_por_defecto_presupuesto_tabla_y_veredictos():
-    """10 símbolos, 32 history (10 max + 10 1mo + 10 8d + 90d ^GSPC + 5d EURUSD=X) + 10 de zona horaria = 42 peticiones (<= MAX_HTTP 64). Cada corta
-    se compara con max y con 1mo; 90d frente a 1mo «no cubre». NEG: pedir una referencia por ventana, olvidar una ventana o la referencia 1mo, o no
-    imprimir la tabla/veredicto."""
+    """11 símbolos, 36 history (11 max + 11 1mo + 11 8d + 90d de ^GSPC y URTH + 5d EURUSD=X) + 11 de zona horaria = 47 peticiones (<= MAX_HTTP 64).
+    Cada corta se compara con max y con 1mo; 90d frente a 1mo «no cubre». NEG: pedir una referencia por ventana, olvidar una ventana, la referencia 1mo
+    o URTH, o no imprimir la tabla/veredicto."""
     yf, seen = make_fake_yf()
     sleeps = []
     rc, lines = run_probe(yf=yf, sleeps=sleeps)
     text = "\n".join(lines)
     assert rc == 0
-    assert len(FakeYfData.calls) == 42 <= px.MAX_HTTP == 64 and len(seen) == 32
-    assert sum(1 for s in seen if s[1] == "max") == 10 and sum(1 for s in seen if s[1] == "1mo") == 10
+    assert len(FakeYfData.calls) == 47 <= px.MAX_HTTP == 64 and len(seen) == 36
+    assert sum(1 for s in seen if s[1] == "max") == 11 and sum(1 for s in seen if s[1] == "1mo") == 11
+    assert [s[1] for s in seen if s[0] == "URTH"] == ["max", "1mo", "8d", "90d"]
     assert all(s[2] == "1d" and s[3] == () for s in seen if s[1] != "1mo")    # interval="1d" y el resto por defecto, como el fetch v1
     assert all(s[3] == (("auto_adjust", False),) for s in seen if s[1] == "1mo")   # 1mo como v2
     assert len(sleeps) == len(seen) and min(sleeps) >= 1.5
-    assert "| símbolo | ventana | referencia | resultado |" in text and text.count("| idéntico |") == 23
-    assert text.count("| no cubre |") == 1 and "| ^GSPC | 90d | 1mo | no cubre |" in text
+    assert "| símbolo | ventana | referencia | resultado |" in text and text.count("| idéntico |") == 26
+    assert text.count("| no cubre |") == 2 and "| ^GSPC | 90d | 1mo | no cubre |" in text and "| URTH | 90d | 1mo | no cubre |" in text
+    assert "| URTH | 8d | max | idéntico |" in text and "| URTH | 90d | max | idéntico |" in text
     for w in ("8d", "90d", "5d"):
         assert "VEREDICTO %s vs max: RECORTABLE" % w in text
     for w in ("8d", "5d"):
         assert "VEREDICTO %s vs 1mo: RECORTABLE" % w in text
-    assert "VEREDICTO 90d vs 1mo: NO APLICA: la referencia 1mo no cubre la ventana 90d (1 símbolos)" in text
-    assert "RESUMEN: 24 comparaciones; peticiones HTTP a Yahoo: 42" in text
+    assert "VEREDICTO 90d vs 1mo: NO APLICA: la referencia 1mo no cubre la ventana 90d (2 símbolos)" in text
+    assert "RESUMEN: 28 comparaciones; peticiones HTTP a Yahoo: 47" in text
 
 
 def test_veredicto_no_recortable_si_alguno_difiere():
@@ -275,8 +277,8 @@ def test_veredicto_no_recortable_si_alguno_difiere():
     assert rc == 0
     assert "| JPM | 8d | max | difiere | barra del día en curso |" in text
     assert "| JPM | 8d | 1mo | difiere | barra del día en curso |" in text     # la 1mo de JPM también trae la otra última barra
-    assert "VEREDICTO 8d vs max: NO recortable tal cual: 9/10 idénticos; difiere por barra del día en curso 1" in text
-    assert "VEREDICTO 8d vs 1mo: NO recortable tal cual: 9/10 idénticos; difiere por barra del día en curso 1" in text
+    assert "VEREDICTO 8d vs max: NO recortable tal cual: 10/11 idénticos; difiere por barra del día en curso 1" in text
+    assert "VEREDICTO 8d vs 1mo: NO recortable tal cual: 10/11 idénticos; difiere por barra del día en curso 1" in text
 
 
 def test_para_limpio_ante_429_sin_reintentos():
@@ -317,7 +319,9 @@ def test_argumentos_invalidos_salen_2(bad):
 
 
 def test_simbolos_por_defecto_y_normalizacion():
-    assert px.parse_symbols("") == list(px.DEFAULT_SYMBOLS) and len(px.DEFAULT_SYMBOLS) == 10
+    assert px.parse_symbols("") == list(px.DEFAULT_SYMBOLS) and len(px.DEFAULT_SYMBOLS) == 11
+    assert "URTH" in px.DEFAULT_SYMBOLS and px.windows_for("URTH") == ["8d", "90d"]       # P-E: el otro benchmark de 90d (dividendos frecuentes)
+    assert px.MAX_SYMBOLS == 16
     assert px.parse_symbols(" aapl, swda.l ,AAPL") == ["AAPL", "SWDA.L"]
     kinds = px.DEFAULT_SYMBOLS
     assert {"^GSPC", "EURUSD=X", "GC=F"} <= set(kinds) and sum(1 for s in kinds if s.endswith(".L")) == 2

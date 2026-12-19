@@ -41,7 +41,8 @@ import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 
-DEFAULT_SYMBOLS = ("AAPL", "JPM", "AMS.SW", "ORSTED.CO", "NVO", "^GSPC", "EURUSD=X", "GC=F", "SWDA.L", "IMEU.L")
+# URTH (P-E de FIXES_IMPL1): ETF MSCI World en USD con dividendos frecuentes (caso delicado para auto_adjust / Adj Close) y el otro benchmark de 90d.
+DEFAULT_SYMBOLS = ("AAPL", "JPM", "AMS.SW", "ORSTED.CO", "NVO", "^GSPC", "URTH", "EURUSD=X", "GC=F", "SWDA.L", "IMEU.L")
 # ventanas cortas por símbolo, como en fetch_market_data.py: 8d para todos; 90d además para los benchmarks; 5d además para los XXXUSD=X
 BENCHMARKS = ("^GSPC", "URTH")
 LONG_PERIOD = "max"
@@ -49,8 +50,8 @@ V2_PERIOD = "1mo"          # P-D: la ventana de un refresco normal del fetch v2 
 # Series de referencia y sus parámetros de history() además de period/interval: max como v1 (por defecto: auto_adjust=True); 1mo como v2.
 REFERENCES = ((LONG_PERIOD, {}), (V2_PERIOD, {"auto_adjust": False}))
 MAX_SYMBOLS = 16
-# Tope duro de peticiones HTTP reales. Por símbolo: 1 de zona horaria + max + 1mo + cada ventana corta. Con la lista por defecto (10 símbolos)
-# son 42: 32 history (10 max + 10 1mo + 10 8d + 1 90d + 1 5d) + 10 de zona horaria; la comparación con 1mo añade 1 por símbolo (+10). Con 16
+# Tope duro de peticiones HTTP reales. Por símbolo: 1 de zona horaria + max + 1mo + cada ventana corta. Con la lista por defecto (11 símbolos)
+# son 47: 36 history (11 max + 11 1mo + 11 8d + 2 90d + 1 5d) + 11 de zona horaria; la comparación con 1mo añade 1 por símbolo (+11). Con 16
 # símbolos a medida se puede llegar al tope y la sonda para limpia.
 MAX_HTTP = 64
 GAP_SECONDS = 1.5

@@ -6,13 +6,13 @@ name: Probe AX-08 (sonda de ventanas cortas frente a max; no publica)
 # Solo workflow_dispatch (nunca se programa). NO PUBLICA NADA: sin despliegue, sin commits, sin artefactos, sin Supabase, SIN SECRETOS.
 # OJO: GitHub solo ofrece "Run workflow" para un workflow_dispatch cuyo fichero ya existe en la rama por defecto; hasta que se fusione,
 # no se puede lanzar.
-# Salida: solo el log del paso (datos públicos de mercado). <= 64 peticiones HTTP (~42 con la lista por defecto), >= 1,5 s entre llamadas;
+# Salida: solo el log del paso (datos públicos de mercado). <= 64 peticiones HTTP (~47 con la lista por defecto), >= 1,5 s entre llamadas;
 # ante un 429 para limpio, sin reintentos.
 on:
   workflow_dispatch:
     inputs:
       symbols:
-        description: 'Símbolos separados por comas (máx. 16). Vacío = lista por defecto de scripts/probe_ax08.py (10 símbolos).'
+        description: 'Símbolos separados por comas (máx. 16). Vacío = lista por defecto de scripts/probe_ax08.py (11 símbolos, con URTH).'
         type: string
         default: ''
 
