@@ -2,7 +2,6 @@
 Causa: parse_info_valuation / parse_stock_profile (v1) filtran 0 < v < 10000 y DESPUÉS redondean a 2 decimales: un `priceToBook` de 0,004 llega como 0.0
 y PROFILE_SPEC lo rechaza (positive=True). Arreglo en profile_v2.build_doc: cada campo que PROFILE_SPEC rechazaría se descarta (se reutilizan las reglas
 del validador, sin rangos duplicados). Dato incoherente -> el campo no aparece (nunca se corrige ni se rellena); bloque vacío -> no se publica."""
-import math
 from datetime import date
 
 import pytest
@@ -10,14 +9,21 @@ import pytest
 import fetch_market_data as fm
 import profile_v2 as pf
 import sanity_check_v2 as sc
-from test_impl2_profiles import INFO, world  # noqa: F401  (world: fixture)
-from v2_world import NOW, REG, gen, jl
+from test_impl2_profiles import INFO
+from v2_world import NOW, REG, gen, install_world, jl
 
 TODAY = NOW.date()
 RATIOS = ("pe_trailing", "pe_forward", "ev_ebitda", "peg", "ps", "pb", "ev_revenue")
 INFO_KEY = {"pe_trailing": "trailingPE", "pe_forward": "forwardPE", "ev_ebitda": "enterpriseToEbitda", "peg": "pegRatio",
             "ps": "priceToSalesTrailing12Months", "pb": "priceToBook", "ev_revenue": "enterpriseToRevenue", "dividend_5y_avg": "fiveYearAvgDividendYield"}
 BASE = {"quoteType": "EQUITY", "currency": "USD", "financialCurrency": "USD", "currentPrice": 100.0, "marketCap": 1e10, "sector": "Financial"}
+
+
+@pytest.fixture()
+def world(monkeypatch):
+    w = install_world(monkeypatch)
+    w.infos = {"AAPL": dict(INFO)}
+    return w
 
 
 def v1_prof(info):
