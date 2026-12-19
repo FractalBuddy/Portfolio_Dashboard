@@ -98,6 +98,20 @@ def install_world(monkeypatch):
         w.chart_calls.append(cid)
         return fake_chart(cid, days)
     monkeypatch.setattr(ch, "fetch_market_chart", chart)                    # IMPL2: relleno del historial cripto (sin red)
+    w.infos = {}                                                             # IMPL2, bloque 3: símbolo -> `info` de Yahoo (falso); sin él, el perfil falla
+    w.profile_calls = []
+
+    def stock_profile(sym):
+        """fm.fetch_stock_profile falso: llama a fm.parse_stock_profile con el `info` (como la real) y devuelve sus marcas de valoración."""
+        w.profile_calls.append(sym)
+        info = w.infos.get(sym)
+        if callable(info):
+            info = info()
+        if info is None:
+            return {}
+        prof = fm.parse_stock_profile(info)
+        return dict(prof, _valuation=False, _valuation_source="info") if prof else {}
+    monkeypatch.setattr(fm, "fetch_stock_profile", stock_profile)
     monkeypatch.setattr(fm, "yf_history", w)
     monkeypatch.setattr(fm, "_DEADLINE", 1e12)
     monkeypatch.setattr(fm, "_HARD_DEADLINE", 1e12)

@@ -43,6 +43,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 import crypto_history as ch
+import profile_v2 as pf
 import feed_v2_common as c
 import fetch_market_data as fm
 
@@ -316,6 +317,7 @@ class Run:
         self.unit_seen = {}            # símbolo -> {registro, yahoo} del desajuste de unidad de este run
         self.crypto_rows = []          # filas crudas de /coins/markets de ESTE run ([] si CoinGecko falló): alimentan el historial cripto (IMPL2)
         self.crypto_history = None     # resumen para health.json (IMPL2); None = no se generó nada
+        self.profiles = Counter()      # IMPL2, bloque 3: recuento de s/<SYM>/p.json de este run (solo para el log)
         self.prev_state = self._load_prev_state()
 
     # -- E/S -----------------------------------------------------------------------------------------------------------------
@@ -806,6 +808,74 @@ class Run:
             else "no disponible en este run (FEED_V1_PATH sin fijar o ilegible)"))
         return doc
 
+    # -- Estadísticas de acciones: s/<SYM>/p.json (IMPL2, bloque 3) -----------------------------------------------------------
+    def profile_candidates(self):
+        """Lo que puede ser una acción: Yahoo, activo, importe en divisa (no índices, tipos de cambio ni futuros). Si es una acción lo dice Yahoo
+        (quoteType); lo que no lo es se queda con un p.json de solo el tipo."""
+        return [e for e in self.registry if e["kind"] == "yahoo" and e["status"] == "active" and e["unit"] in ("currency", "subunit")
+                and not e["symbol"].startswith("^") and not e["symbol"].endswith(("=F", "=X"))]
+
+    def fetch_profile(self, sym):
+        """UNA llamada a fm.fetch_stock_profile (la de v1, sin tocar) y el `info` del que salió: se recoge envolviendo fm.parse_stock_profile
+        durante la llamada (fetch_stock_profile la llama con el `info` de Yahoo; la envoltura solo lo guarda). -> (perfil, info o None)."""
+        seen = {}
+        orig = fm.parse_stock_profile
+
+        def spy(info):
+            seen["info"] = info
+            return orig(info)
+        fm.parse_stock_profile = spy
+        try:
+            prof = fm.fetch_stock_profile(sym)
+        finally:
+            fm.parse_stock_profile = orig
+        return prof, seen.get("info")
+
+    def build_profiles(self):
+        """Cadencia semanal escalonada (pf.plan): nuevas primero, después las más antiguas, cupo diario ceil(N/7), tope duro PROFILE_MAX_PER_RUN.
+        Lo que no toca, falla o vendría peor se conserva tal cual (copia del sitio anterior); un p.json nunca se sustituye por uno vacío o más pobre."""
+        cands = self.profile_candidates()
+        prev = {e["symbol"]: self.read_prev(c.profile_path(e["symbol"])) for e in cands}
+        prev = {s: d for s, d in prev.items() if isinstance(d, dict) and d.get("s") == s and pf.parse_as_of(d)}
+        todo = pf.plan([e["symbol"] for e in cands], prev, self.today)
+        cur = {e["symbol"]: e["currency"] for e in cands}
+        done, streak = set(), 0
+        for sym in todo:
+            if self.yahoo_dead():
+                self.profiles["deferred"] += len(todo) - len(done) - self.profiles["failed"] - self.profiles["kept"]
+                log("  ~ estadísticas: presupuesto de Yahoo agotado o Yahoo abandonado: se aplazan las que quedan (se conserva lo anterior)")
+                break
+            if streak >= pf.PROFILE_MAX_FAIL_STREAK:
+                self.profiles["deferred"] += len(todo) - len(done) - self.profiles["failed"] - self.profiles["kept"]
+                log("  ~ estadísticas: %d fallos seguidos: se aplazan las que quedan" % streak)
+                break
+            try:
+                prof, info = self.fetch_profile(sym)
+            except Exception as e:                                               # noqa: BLE001
+                log("  ! estadísticas de %s: %s" % (sym, type(e).__name__))
+                prof, info = {}, None
+            doc = pf.build_doc(sym, prof, info, self.today, cur[sym]) if info is not None else None
+            if doc is None:
+                streak += 1
+                self.profiles["failed"] += 1
+                continue
+            streak = 0
+            old = prev.get(sym)
+            if (old and old.get("quote_type", "EQUITY") == doc.get("quote_type", "EQUITY") and pf.n_fields(old) >= pf.PROFILE_MIN_KEEP_FIELDS
+                    and pf.n_fields(doc) < 0.5 * pf.n_fields(old)):
+                log("  ! estadísticas de %s: Yahoo devolvió %d campos (antes %d): se conserva el anterior" % (sym, pf.n_fields(doc), pf.n_fields(old)))
+                self.profiles["kept"] += 1
+                continue
+            self.emit(c.profile_path(sym), doc)
+            done.add(sym)
+            self.profiles["equity" if doc.get("quote_type", "EQUITY") == "EQUITY" else "other"] += 1
+        for sym in prev:
+            if sym not in done:
+                self.copy_prev(c.profile_path(sym))
+        log("  estadísticas (p.json): %d candidatas, %d tocaban; %d acciones y %d no acciones escritas, %d conservadas por venir peores, %d fallidas, "
+            "%d aplazadas; %d de antes sin cambios" % (len(cands), len(todo), self.profiles["equity"], self.profiles["other"], self.profiles["kept"],
+                                                       self.profiles["failed"], self.profiles["deferred"], len(set(prev) - done)))
+
     # -- Macro ---------------------------------------------------------------------------------------------------------------
     def fx_usd(self):
         out = {"USD": 1.0}
@@ -1053,6 +1123,7 @@ def generate(registry, out, prev=None, now=None, force_all=False, lists=None):
         run.build_crypto_history()
         run.build_macro()
         run.build_news()
+        run.build_profiles()
     run.yahoo_http = yhttp
     run.build_index()
     run.build_health(time.monotonic() - t0, http.by)

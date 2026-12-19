@@ -322,6 +322,12 @@ def safe_coin_id(cid):
     return isinstance(cid, str) and COIN_ID_RE.fullmatch(cid) is not None and ".." not in cid and not cid.endswith(".")
 
 
+def profile_path(sym):
+    """Estadísticas de una acción (IMPL2, bloque 3)."""
+    assert safe_symbol(sym)
+    return "s/%s/p.json" % sym
+
+
 def crypto_hist_path(cid):
     assert safe_coin_id(cid)
     return "crypto/h/%s.json" % cid
@@ -345,6 +351,7 @@ PATH_RES = {
     "latest": re.compile(r"^s/(%s)/latest\.json$" % _SYM_PART),
     "daily": re.compile(r"^s/(%s)/d/(\d{4})\.json$" % _SYM_PART),
     "intraday": re.compile(r"^s/(%s)/i\.json$" % _SYM_PART),
+    "profile": re.compile(r"^s/(%s)/p\.json$" % _SYM_PART),
     "crypto": re.compile(r"^crypto/latest\.json$"),
     "crypto_hist": re.compile(r"^crypto/h/([a-z0-9][a-z0-9._\-]{0,79})\.json$"),
     "crypto_hist_shard": re.compile(r"^crypto/h-manifest\.json$"),
@@ -363,7 +370,7 @@ def classify_path(rel):
         m = rx.fullmatch(rel)
         if not m:
             continue
-        sym = m.group(1) if kind in ("latest", "daily", "intraday", "manifest_shard") else None
+        sym = m.group(1) if kind in ("latest", "daily", "intraday", "manifest_shard", "profile") else None
         if sym is not None and not safe_symbol(sym):
             return None
         if kind == "crypto_hist" and not safe_coin_id(m.group(1)):
@@ -385,6 +392,8 @@ MAX_BYTES = {
     "manifest_root": 600_000, "manifest_shard": 4_000,
     # IMPL2: 400 puntos de ~33 B (~13 KB) por moneda; el trozo del grupo ~125 B por fichero (160 como mucho: ~20 KB); el índice ~150 B.
     "crypto_hist": 24_000, "crypto_hist_shard": 40_000, "altcoin": 2_000,
+    # IMPL2, bloque 3: estadísticas de una acción, objetivo 1,5-3 KB (unos 60 campos como mucho).
+    "profile": 6_000,
 }
 MAX_SITE_BYTES = 120_000_000
 MAX_SITE_FILES = 12_000

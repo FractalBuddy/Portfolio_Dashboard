@@ -365,6 +365,35 @@ ALTCOIN_SPEC = obj({
     "schema": SCHEMA_V, "as_of": day(), "window_days": integer(ALT_WINDOW_DAYS, ALT_WINDOW_DAYS), "n": integer(0, ALT_TOP_N),
     "beat_btc": integer(0, ALT_TOP_N), "index": integer(0, 100), "status": enum(*INDEX_STATUSES)},
     required={"schema", "as_of", "window_days", "n", "status"})
+# IMPL2, bloque 3: s/<SYM>/p.json (estadísticas de una acción, tal cual las sirve Yahoo; ver profile_v2.py). Cada bloque con importes lleva su divisa.
+_CUR3 = re.compile(r"^[A-Za-z]{3}$")
+_PROFILE_STATS_FRACTIONS = {"heldPercentInstitutions": (0.0, 2.0), "shortPercentOfFloat": (0.0, 2.0), "payoutRatio": (0.0, 100.0), "52WeekChange": (-1.0, 1000.0)}
+PROFILE_EPOCH_MIN = 946_684_800
+PROFILE_BLOCKS = ("profile", "valuation", "price", "per_share", "financials", "stats", "calendar")
+_ratio = number(-1e6, 1e6)
+PROFILE_SPEC = obj({
+    "schema": SCHEMA_V, "s": symbol, "as_of": day(), "quote_type": text(20, re.compile(r"^[A-Z][A-Z_]{1,19}$")), "source": enum("info", "table"),
+    "profile": obj({"sector": text(80), "industry": text(80), "employees": integer(1, 5_000_000), "pe_trailing": number(0, 10000, positive=True),
+                    "pe_forward": number(0, 10000, positive=True), "ev_ebitda": number(0, 10000, positive=True), "peg": number(0, 10000, positive=True),
+                    "ps": number(0, 10000, positive=True), "pb": number(0, 10000, positive=True), "ev_revenue": number(0, 10000, positive=True),
+                    "profit_margin": _ratio, "operating_margin": _ratio, "gross_margin": _ratio, "beta": number(-20, 20), "insiders_pct": number(0, 100),
+                    "quarterly_earnings_growth": _ratio, "revenue_growth": _ratio, "roe": _ratio, "analyst_count": integer(1, 200),
+                    "recommendation_mean": number(1, 5), "dividend_5y_avg": number(0, 30, positive=True)}, required=set()),
+    "valuation": obj({"currency": text(3, _CUR3), "market_cap": integer(1, 10**15), "enterprise_value": integer(-10**15, 10**15)},
+                     required={"currency", "market_cap"}),
+    "price": obj({"currency": text(3, _CUR3), "target_mean": number(positive=True, hi=1e7), "targetHighPrice": number(positive=True, hi=1e7),
+                  "targetLowPrice": number(positive=True, hi=1e7), "targetMedianPrice": number(positive=True, hi=1e7),
+                  "fiftyTwoWeekHigh": number(positive=True, hi=1e7), "fiftyTwoWeekLow": number(positive=True, hi=1e7)}, required={"currency"}),
+    "per_share": obj({"currency": text(3, _CUR3), "trailingEps": number(-1e7, 1e7), "forwardEps": number(-1e7, 1e7), "bookValue": number(-1e7, 1e7),
+                      "dividend_rate": number(positive=True, hi=1e7)}, required={"currency"}),
+    "financials": obj({"currency": text(3, _CUR3), "ebitda": integer(-10**15, 10**15), "total_cash": integer(0, 10**15),
+                       "total_debt": integer(0, 10**15), "free_cashflow": integer(-10**15, 10**15)}, required={"currency"}),
+    "stats": obj(dict({k: number(lo, hi) for k, (lo, hi) in _PROFILE_STATS_FRACTIONS.items()},
+                      sharesShort=integer(1, 10**13), floatShares=integer(1, 10**13), sharesOutstanding=integer(1, 10**13),
+                      recommendationKey=enum("strong_buy", "buy", "hold", "underperform", "sell")), required=set()),
+    "calendar": obj({k: integer(PROFILE_EPOCH_MIN, 2**40) for k in ("earningsTimestamp", "earningsTimestampStart", "earningsTimestampEnd",
+                                                                    "exDividendDate", "dividendDate")}, required=set())},
+    required={"schema", "s", "as_of"})
 SPECS = {"index": INDEX_SPEC, "latest": LATEST_SPEC, "crypto": CRYPTO_SPEC, "macro": MACRO_SPEC, "news": NEWS_SPEC, "health": HEALTH_SPEC,
          "manifest": MANIFEST_SPEC, "manifest_root": MANIFEST_ROOT_SPEC, "manifest_shard": MANIFEST_SHARD_SPEC,
          "crypto_hist_shard": CRYPTO_HIST_SHARD_SPEC, "altcoin": ALTCOIN_SPEC}
@@ -502,6 +531,43 @@ def check_intraday_doc(doc, sym, ctx, where):
         ctx.err("%s: horas repetidas o desordenadas" % where)
     elif max(doc["t"])[:10] > (ctx.today + dt.timedelta(days=MAX_FUTURE_DAYS)).isoformat():
         ctx.err("%s: barras con fecha futura" % where)
+
+
+def check_profile_doc(doc, sym, rel, ctx):
+    """s/<SYM>/p.json (IMPL2, bloque 3): esquema cerrado; `s` = el de la ruta; lo que no es una acción (quote_type != EQUITY) solo lleva el tipo; una
+    acción lleva `source` y algún bloque, ningún bloque vacío; per_share solo en la misma divisa que los demás bloques con importes (nunca se mezclan
+    divisas); precios objetivo y 52 semanas coherentes entre sí; fechas del calendario no más allá de 3 años."""
+    bad = PROFILE_SPEC(doc, ctx)
+    if bad:
+        ctx.err("%s: %s" % (rel, bad))
+        return
+    if doc["s"] != sym:
+        ctx.err("%s: s no coincide con la ruta" % rel)
+    blocks = [k for k in PROFILE_BLOCKS if k in doc]
+    if doc.get("quote_type", "EQUITY") != "EQUITY":
+        if blocks or "source" in doc:
+            ctx.err("%s: lo que no es una acción solo lleva quote_type" % rel)
+        return
+    if not blocks or "source" not in doc:
+        ctx.err("%s: una acción sin source o sin ningún bloque" % rel)
+    for k in blocks:
+        if not [x for x in doc[k] if x != "currency"]:
+            ctx.err("%s: bloque %s vacío" % (rel, k))
+    ps = doc.get("per_share")
+    if ps and any(doc[k]["currency"] != ps["currency"] for k in ("valuation", "price", "financials") if k in doc):
+        ctx.err("%s: per_share en otra divisa que los demás bloques (no se mezclan divisas)" % rel)
+    pr = doc.get("price") or {}
+    ts = [pr[k] for k in ("targetLowPrice", "target_mean", "targetMedianPrice", "targetHighPrice") if k in pr]
+    if ("targetLowPrice" in pr and min(ts) < pr["targetLowPrice"]) or ("targetHighPrice" in pr and max(ts) > pr["targetHighPrice"]):
+        ctx.err("%s: precios objetivo incoherentes entre sí" % rel)
+    if ("fiftyTwoWeekHigh" in pr) != ("fiftyTwoWeekLow" in pr) or pr.get("fiftyTwoWeekLow", 0) > pr.get("fiftyTwoWeekHigh", 1e99):
+        ctx.err("%s: máximo/mínimo de 52 semanas incoherentes" % rel)
+    cal = doc.get("calendar") or {}
+    lim = int(dt.datetime(ctx.today.year, ctx.today.month, ctx.today.day, tzinfo=dt.timezone.utc).timestamp()) + 3 * 366 * 86400
+    if any(v > lim for v in cal.values()):
+        ctx.err("%s: fecha del calendario a más de 3 años vista" % rel)
+    if cal.get("earningsTimestampStart", 0) > cal.get("earningsTimestampEnd", 2**41):
+        ctx.err("%s: earningsTimestampStart posterior a earningsTimestampEnd" % rel)
 
 
 def check_crypto_hist_doc(doc, rel, ctx):
@@ -717,6 +783,9 @@ def check_site(site, registry, prev=None, *, today=None, allow_regression=False,
                 daily_years.setdefault(sym, set()).add(year)
                 if year == max(daily_years[sym]):
                     daily_last[sym] = bars[-1]
+        elif kind == "profile":
+            check_profile_doc(doc, sym, rel, ctx)
+            _scan_strings(doc, rel, ctx)
         elif kind == "crypto_hist":
             check_crypto_hist_doc(doc, rel, ctx)
             _scan_strings(doc, rel, ctx)

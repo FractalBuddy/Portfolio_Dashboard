@@ -89,9 +89,16 @@ def examples(world, tmp_path, monkeypatch):
         "crypto_hist": (lambda h: h | {"points": h["points"][-3:]})(jl(site, "crypto/h/bitcoin.json")),   # (los 3 últimos: `as_of` es la fecha del último)
         "altcoin": jl(site, "crypto/altcoin_season.json"),
         "crypto_hist_shard": (lambda g: g | {"files": dict(list(g["files"].items())[:2])})(jl(site, "crypto/h-manifest.json")),
+        "profile": profile_example(),
         "watch": watch,
         "payload": payload,
     }
+
+
+def profile_example():
+    """s/<SYM>/p.json (IMPL2, bloque 3) generado por el código con un `info` sintético con la forma de Yahoo (el de los tests de p.json)."""
+    from test_impl2_profiles import doc_for, INFO
+    return doc_for(INFO)
 
 
 def render(obj):
@@ -123,6 +130,7 @@ def test_los_ejemplos_pasan_los_validadores_de_esquema(examples):
     hctx = sc.Ctx(REG, date(2026, 10, 27))
     sc.check_crypto_hist_doc(examples["crypto_hist"], "crypto/h/bitcoin.json", hctx)
     sc.check_altcoin_doc(examples["altcoin"], hctx)
+    sc.check_profile_doc(examples["profile"], "AAPL", "s/AAPL/p.json", hctx)
     assert hctx.errors == []
     assert pv.payload_problems(examples["payload"], date(2026, 10, 27)) == []
     assert examples["watch"] and pv.parse_watch(examples["watch"], lambda t, n: t)[1] == 0
