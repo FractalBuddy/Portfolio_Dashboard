@@ -377,6 +377,14 @@ No incluye el índice de altcoins ni el staking de v1.
 Contadores del run (`yahoo_requests` = peticiones reales a Yahoo incluidos reintentos; `yahoo_calls` = llamadas de la aplicación), problemas y el **estado de cada símbolo**
 (`symbols`), que el run siguiente lee para decidir qué toca refrescar. Un cliente puede mirar `counts.published` y `problems` para avisar de datos degradados.
 
+**`run.yahoo_http` (opcional, IMPL1, aditivo).** Peticiones HTTP **reales** a Yahoo del run (lo que sale por yfinance, contado en `YfData.get/post`;
+no incluye la obtención de cookie y crumb), por clase. Los `health.json` anteriores no lo llevan: un cliente que no lo conozca lo ignora.
+
+| Campo | Forma | Contenido |
+|---|---|---|
+| `run.yahoo_http.total` | entero ≥ 0 | suma de `by_kind` |
+| `run.yahoo_http.by_kind` | `{clase: entero ≥ 1}` (máx. 30) | clase cerrada: `chart:<rango>` (`chart:1d`, `chart:1mo`, `chart:2d`…), `chart:periodo` (por fechas), `quoteSummary`, `timeseries`, `quote`, `search` u `otro`; las clases a 0 no aparecen |
+
 `problems` solo lleva datos estructurados, **nunca texto libre ni mensajes de excepciones**:
 
 | Campo | Forma | Contenido |
@@ -402,7 +410,11 @@ símbolos activos del registro o si Yahoo cae a nivel global.
     "http_requests": {},
     "yahoo_rate_limited": 0,
     "yahoo_abandoned": false,
-    "budget_exhausted": false
+    "budget_exhausted": false,
+    "yahoo_http": {
+      "total": 0,
+      "by_kind": {}
+    }
   },
   "counts": {
     "due": 5,
@@ -464,7 +476,7 @@ todos los topes. Mientras haga falta (el cliente del dueño lo lee) se sigue pub
 {
   "schema": 2,
   "generated_at": "2026-10-26T18:00:00Z",
-  "total_bytes": 1160565,
+  "total_bytes": 1160603,
   "files": {
     "index.json": {
       "bytes": 1304,
@@ -501,7 +513,7 @@ Describe **los mismos ficheros de datos** que `manifest.json`, partidos en dos n
   "schema": 2,
   "manifest_format": 2,
   "generated_at": "2026-10-26T18:00:00Z",
-  "total_bytes": 1160565,
+  "total_bytes": 1160603,
   "files": {
     "index.json": {
       "bytes": 1304,

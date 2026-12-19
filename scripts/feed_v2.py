@@ -99,6 +99,30 @@ def parse_day(s):
         return None
 
 
+YAHOO_HTTP_KIND_RE = re.compile(r"^(?:chart:[a-z0-9]{1,12}|quoteSummary|timeseries|quote|search|otro)$")
+YAHOO_HTTP_MAX_KINDS = 30
+
+
+def yahoo_http_doc(counter):
+    """`run.yahoo_http` de health.json (IMPL1, decisión P1 = A): peticiones HTTP REALES a Yahoo del run, por clase de fm.yahoo_http_kind.
+    {"total": n, "by_kind": {clase: n}}; total = suma de by_kind. Una clase con forma inesperada (no debería pasar: las fija el código) se suma a
+    "otro"; las de cuenta 0 no se escriben. Sin contador (p. ej. build_health llamado suelto) -> None y el campo no aparece."""
+    if counter is None:
+        return None
+    by = Counter()
+    for k, v in getattr(counter, "by", {}).items():
+        n = int(v)
+        if n > 0:
+            by[k if isinstance(k, str) and YAHOO_HTTP_KIND_RE.match(k) else "otro"] += n
+    kinds = sorted(by.items())
+    if len(kinds) > YAHOO_HTTP_MAX_KINDS:                                       # tope de tamaño: lo que sobra va a "otro" (el total no cambia)
+        keep, rest = kinds[:YAHOO_HTTP_MAX_KINDS - 1], kinds[YAHOO_HTTP_MAX_KINDS - 1:]
+        by = Counter(dict(keep))
+        by["otro"] += sum(v for _, v in rest)
+        kinds = sorted(by.items())
+    return {"total": sum(v for _, v in kinds), "by_kind": dict(kinds)}
+
+
 class Counting:
     """Cuenta las peticiones HTTP de `requests.get` (CoinGecko, FRED, RSS, CNN, alternative.me...) por familia de host durante el run.
     Yahoo va por curl_cffi (yfinance) y se cuenta aparte, con los contadores del propio fetch_market_data."""
@@ -773,6 +797,9 @@ class Run:
                                           for s, v in list(dropped.items())[:40]}},
             "symbols": self.state,
         }
+        yh = yahoo_http_doc(getattr(self, "yahoo_http", None))
+        if yh is not None:                                                     # IMPL1 (P1 = A): aditivo, al final de `run`
+            doc["run"]["yahoo_http"] = yh
         self.emit("health.json", doc)
 
     def _digest(self, rel):
@@ -913,7 +940,7 @@ def generate(registry, out, prev=None, now=None, force_all=False, lists=None):
     run = Run(registry, out, prev, now, force_all=force_all, lists=lists)
     t0 = time.monotonic()
     yf0 = fm._YF_REQS
-    # fm.YahooHttpCount: peticiones HTTP REALES a Yahoo, solo para el log (FIXES_FETCH_FASE1, AX-10); NO va a health.json (esquema intacto).
+    # fm.YahooHttpCount: peticiones HTTP REALES a Yahoo (FIXES_FETCH_FASE1, AX-10). Desde IMPL1 (P1 = A) también en health.json como run.yahoo_http.
     with Counting() as http, fm.YahooHttpCount() as yhttp:
         run.run_symbols()
         run.build_crypto()

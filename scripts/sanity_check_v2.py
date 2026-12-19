@@ -73,6 +73,7 @@ _COIN_SYM_RE = re.compile(r"^[A-Za-z0-9.\-]{1,15}$")
 _FX_CCY_RE = re.compile(r"^[A-Z]{3}$")
 _SERIES_RE = re.compile(r"^[A-Za-z0-9_]{1,30}$")
 _HOST_RE = re.compile(r"^[a-z0-9.\-:]{1,60}$")
+_YAHOO_KIND_RE = re.compile(r"^(?:chart:[a-z0-9]{1,12}|quoteSummary|timeseries|quote|search|otro)$")
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -307,7 +308,10 @@ HEALTH_SPEC = obj({
     "schema": SCHEMA_V, "generated_at": stamp,
     "run": obj({"duration_s": number(0, 100000), "yahoo_calls": integer(0, 10**6), "yahoo_requests": integer(0, 10**6),
                 "http_requests": mapping(_HOST_RE, integer(0, 10**6), 30), "yahoo_rate_limited": integer(0, 10**6),
-                "yahoo_abandoned": boolean, "budget_exhausted": boolean}),
+                "yahoo_abandoned": boolean, "budget_exhausted": boolean,
+                # IMPL1 (P1 = A): aditivo y opcional (los health.json anteriores no lo llevan)
+                "yahoo_http": obj({"total": integer(0, 10**6), "by_kind": mapping(_YAHOO_KIND_RE, integer(0, 10**6), 30)})},
+               required={"duration_s", "yahoo_calls", "yahoo_requests", "http_requests", "yahoo_rate_limited", "yahoo_abandoned", "budget_exhausted"}),
     "counts": obj({k: integer(0, 10**6) for k in ("due", "updated", "failed", "carried_stale", "deferred", "backfilled", "unit_mismatch",
                                                     "crypto", "outage", "registry", "published", "rebased", "suspect", "dropped_bars")}),
     "problems": obj({**{k: seq(symbol, 40) for k in ("rebased", "deferred", "frozen", "suspect")},
