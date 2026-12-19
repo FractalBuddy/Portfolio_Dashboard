@@ -70,7 +70,7 @@ def _cur(info, key):
 
 def quote_type(info):
     v = info.get("quoteType") if isinstance(info, dict) else None
-    return v if isinstance(v, str) and QUOTE_TYPES_RE.match(v) else None
+    return v if isinstance(v, str) and QUOTE_TYPES_RE.fullmatch(v) else None          # fullmatch: `$` aceptaría «EQUITY\n»
 
 
 def _price(info):
@@ -82,6 +82,16 @@ def _price(info):
     return None
 
 
+def _drop_orphan_52w(doc):
+    """Máximo y mínimo de 52 semanas van en pareja (el validador exige las dos o ninguna): si el filtro quitó una, la otra tampoco sale."""
+    pr = doc.get("price")
+    if isinstance(pr, dict) and (("fiftyTwoWeekHigh" in pr) != ("fiftyTwoWeekLow" in pr)):
+        pr.pop("fiftyTwoWeekHigh", None)
+        pr.pop("fiftyTwoWeekLow", None)
+        if not [k for k in pr if k != "currency"]:
+            del doc["price"]
+
+
 def drop_invalid_fields(doc, today):
     """Quita de `doc` cada campo que `sanity_check_v2.PROFILE_SPEC` rechazaría (rango, positividad, tipo, no finito), usando el propio validador: no hay
     rangos duplicados aquí, así que generador y validador no pueden divergir. Criterio del dueño: dato incoherente -> el campo no aparece (nunca se
@@ -91,6 +101,7 @@ def drop_invalid_fields(doc, today):
     for _ in range(sum(len(v) for v in doc.values() if isinstance(v, dict)) + len(doc) + 1):         # cada vuelta quita algo: termina siempre
         bad = sc.PROFILE_SPEC(doc, ctx)
         if not bad:
+            _drop_orphan_52w(doc)
             return doc
         parts = bad.split(": ", 2)
         blk = parts[0]

@@ -153,3 +153,32 @@ def test_punta_a_punta_control_negativo_sin_el_filtro_el_validador_corta(world, 
     a, _ = gen(tmp_path, "ko")
     e, _w = sc.check_site(str(a / "v2"), REG, None, today=date(2026, 10, 27))
     assert any("profile: pb: debe ser > 0" in x for x in e)                 # el mismo mensaje del run real del 19-12-2026
+
+
+# ------------------------------------------------------------------------------------------------ barrido: mismo patrón
+@pytest.mark.parametrize("key,val", [("fiftyTwoWeekHigh", 1e15), ("fiftyTwoWeekHigh", 1e9), ("fiftyTwoWeekLow", 1e-9)])
+def test_52_semanas_fuera_del_rango_del_validador_se_van_las_dos_no_una_suelta(key, val, monkeypatch):
+    """El generador solo contrasta con el precio; PROFILE_SPEC acota a 1e7. Quitar solo una dejaría un máximo sin mínimo (el validador exige la pareja)."""
+    info = dict(INFO, **{key: val})
+    prof = dict(fm.parse_stock_profile(info), _valuation=False, _valuation_source="info")
+    doc = pf.build_doc("AAPL", prof, info, TODAY, "USD")
+    assert "fiftyTwoWeekHigh" not in doc["price"] and "fiftyTwoWeekLow" not in doc["price"] and doc["price"]["targetHighPrice"] == 300.0
+    assert errs(doc) == []
+    monkeypatch.setattr(pf, "_drop_orphan_52w", lambda d: None)             # control negativo: sin la pareja, el validador corta
+    doc = pf.build_doc("AAPL", prof, info, TODAY, "USD")
+    assert any("52 semanas" in e for e in errs(doc))
+
+
+def test_quote_type_con_salto_de_linea_no_se_publica():
+    info = dict(INFO, quoteType="EQUITY\n")
+    assert pf.quote_type(info) is None                                       # `$` + match lo dejaba pasar y el validador lo rechaza (control)
+    doc = pf.build_doc("AAPL", dict(fm.parse_stock_profile(info), _valuation=False, _valuation_source="info"), info, TODAY, "USD")
+    assert "quote_type" not in doc and errs(doc) == []
+
+
+@pytest.mark.parametrize("field", ["sector", "industry"])
+@pytest.mark.parametrize("val", ["A<b>", "x\x00y", "a" * 81])
+def test_textos_con_marcado_o_demasiado_largos_se_descartan(field, val):
+    info = dict(INFO, **{field: val})
+    doc = pf.build_doc("AAPL", dict(fm.parse_stock_profile(info), _valuation=False, _valuation_source="info"), info, TODAY, "USD")
+    assert field not in doc["profile"] and doc["profile"]["beta"] == 1.2 and errs(doc) == []
