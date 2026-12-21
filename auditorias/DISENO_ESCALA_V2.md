@@ -1,6 +1,6 @@
 # DISENO_ESCALA_V2 — Medición y diseño para 1.000 símbolos (y camino a 2.000)
 
-Rama `claude/youthful-franklin-cwq13w`, base `main` `5f6e51e`. Bloque 0 del encargo «infraestructura para 1.000 símbolos»: **solo medición y diseño**. El registro no
+Base `main` `5f6e51e`. Bloque 0 del encargo «infraestructura para 1.000 símbolos»: **solo medición y diseño**. El registro no
 cambia (358 filas) y no se toca ningún script en este commit; solo el banco (`tests/bench_escala_v2.py` gana `--mix real`) y un banco nuevo de fases
 (`tests/bench_fases_v2.py`).
 
