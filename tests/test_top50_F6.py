@@ -303,9 +303,10 @@ def test_limites_el_registro_queda_bajo_el_80_por_ciento_de_su_tope():
     # REQUISITO CAMBIADO (tramo 1, auditorias/FIXES_TRAMO1.md): el dueño aprueba (7-12-2026) pasar a 358 filas (99 `dormant`): 89,5 % del tope, POR
     # ENCIMA del 80 % que este test vigilaba. Antes: `n == 259 and n / MAX < 0.8`. Ahora se fija el número exacto y que no se llega al tope; el
     # cruce del 80 % queda avisado en la primera línea del informe. Cualquier fila más hace fallar este test (no hay margen silencioso).
+    # REQUISITO CAMBIADO (ESCALA_V2, bloque 3): tope 400 -> 1.000 (sin añadir filas): las 358 son el 36 %, otra vez por debajo del 80 %.
     n = len(_rows())
-    assert n == 358 and n / c.MAX_REGISTRY_SYMBOLS < 0.9
-    assert c.MAX_REGISTRY_SYMBOLS == 400 and c.HEADROOM_WARN_FRACTION == 0.5               # el aviso al 50 % no cambia
+    assert n == 358 and n / c.MAX_REGISTRY_SYMBOLS < 0.8
+    assert c.MAX_REGISTRY_SYMBOLS == 1000 and c.HEADROOM_WARN_FRACTION == 0.5              # el aviso al 50 % no cambia
 
 
 def test_limites_las_filas_dormant_y_la_lista_no_anaden_ficheros_y_el_manifest_apenas_cambia(world, tmp_path):

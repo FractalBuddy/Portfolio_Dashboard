@@ -89,7 +89,10 @@ LIST_ID_RE = re.compile(r"^[a-z0-9][a-z0-9\-]{0,39}@(\d{4}-\d{2}-\d{2})$")
 MAX_LISTS_PER_SYMBOL = 10
 MAX_LIST_RANK = 100_000
 MAX_NAME_LEN = 80
-MAX_REGISTRY_SYMBOLS = 400
+# ESCALA_V2 (bloque 3): 400 -> 1.000. Solo es el tope (infraestructura medida con un banco de 1.000 y 2.000 símbolos en
+# auditorias/DISENO_ESCALA_V2.md); el registro NO cambia. Regla del dueño: aviso al 50 % y al 80 % de cada tope (validador), PARADA al 90 % (no se amplía
+# el registro sin una decisión nueva: docs/AMPLIAR_UNIVERSO.md) y error al 100 %.
+MAX_REGISTRY_SYMBOLS = 1000
 # Listas PUBLICADAS (F5): clave opcional `lists` en la RAÍZ del registro, {"<lista>@<AAAA-MM-DD>": {"source": "https://...", "as_of": "AAAA-MM-DD",
 # "size": N, "symbols": [N símbolos del registro, en orden de rango]}}. Solo se define una lista cuando está COMPLETA (len(symbols) == size), con fuente
 # https y fecha igual a la del id; si no, el registro entero es inválido (no hay publicación a medias). Lo que valida se publica tal cual en
@@ -387,7 +390,7 @@ def classify_path(rel):
 # manifest_root: ~105 B por símbolo (huella del trozo) + los globales: 600 KB dan para ~5.500 símbolos. manifest_shard: ≤ 12 ficheros por símbolo
 # (10 años + latest + intradía) a ~120 B cada uno (~1,5 KB); 4 KB deja margen sin dejar pasar un trozo desbocado.
 MAX_BYTES = {
-    "index": 120_000, "manifest": 600_000, "latest": 8_000, "daily": 90_000, "intraday": 60_000,
+    "index": 180_000, "manifest": 1_700_000, "latest": 8_000, "daily": 90_000, "intraday": 60_000,
     "crypto": 400_000, "macro": 250_000, "news": 120_000, "health": 200_000,
     "manifest_root": 600_000, "manifest_shard": 4_000,
     # IMPL2: 400 puntos de ~33 B (~13 KB) por moneda; el trozo del grupo ~125 B por fichero (160 como mucho: ~20 KB); el índice ~150 B.
@@ -395,11 +398,18 @@ MAX_BYTES = {
     # IMPL2, bloque 3: estadísticas de una acción, objetivo 1,5-3 KB (unos 60 campos como mucho).
     "profile": 6_000,
 }
-MAX_SITE_BYTES = 120_000_000
-MAX_SITE_FILES = 12_000
+# ESCALA_V2 (bloque 3): index 120 KB -> 180 KB, manifest 600 KB -> 1,7 MB, sitio 120 MB -> 215 MB y 12.000 -> 16.000 ficheros. Medido con el banco
+# (composición real) a 1.000 símbolos: index 140 KB (78 %), manifest 1,31 MB (77 %), 166 MB (77 %) y 12.444 ficheros (78 %): todo por debajo del aviso del
+# 80 %. health (120 KB, 60 %), manifest_root (95 KB) y manifest_shard no cambian. 215 MB es el 21 % del tamaño máximo de un sitio de Pages (1 GB).
+MAX_SITE_BYTES = 215_000_000
+MAX_SITE_FILES = 16_000
 # El validador avisa (::warning:: en el log, no bloquea ni manda /fail a Healthchecks) cuando un tope pasa de esta fracción: MAX_BYTES de cada tipo (el
 # fichero más grande), MAX_SITE_FILES, MAX_SITE_BYTES y MAX_REGISTRY_SYMBOLS.
 HEADROOM_WARN_FRACTION = 0.5
+# ESCALA_V2 (bloque 3): segundo aviso, más fuerte, al 80 %: no ampliar el registro sin decisión del dueño. Al 90 % (HEADROOM_STOP_FRACTION) la regla es
+# PARADA: el validador lo dice en el mismo aviso, pero nada se bloquea hasta el 100 % (error).
+HEADROOM_ALERT_FRACTION = 0.8
+HEADROOM_STOP_FRACTION = 0.9
 # Años de histórico diario que se conservan por símbolo (los más antiguos se podan: cada año es un fichero que hay que volver a incluir
 # en el artefacto de Pages en cada run).
 HISTORY_YEARS = 10

@@ -11,7 +11,8 @@ import sanity_check_v2 as sc
 
 
 def test_registro_sintetico_valido_y_con_el_reparto_del_actual():
-    reg = b.make_registry(c.MAX_REGISTRY_SYMBOLS)
+    # REQUISITO CAMBIADO (ESCALA_V2, bloque 3): el tope pasa de 400 a 1.000; el reparto 84/280/36 era el de 400 filas, que se fija ahora en literal.
+    reg = b.make_registry(400)
     assert c.registry_problems({"schema": 1, "symbols": reg}) == []
     tiers = [e["tier"] for e in reg]
     assert tiers.count("hot") == 84 and tiers.count("warm") == 280 and tiers.count("cold") == 36
