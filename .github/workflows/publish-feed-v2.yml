@@ -133,10 +133,35 @@ jobs:
       # Sitio publicado anteriormente COMPLETO (hay que volver a incluir los años cerrados en el artefacto de Pages) para el histórico incremental.
       # Solo un 404 en manifest.json es «primer run»; cualquier otro fallo (red, 5xx, sha256 distinto del manifiesto...) falla el job: no se publica a
       # ciegas (BE-06). Con la variable de repo FEED_V2_INITIALIZED=true (la pone el dueño cuando el sitio está completo) ni siquiera el 404 es primer run (AU-09).
+      # ESCALA_V2 (bloque 1): copia del sitio que desplegó el último run correcto, guardada por el job `cache-site` en dos partes (años cerrados por
+      # contenido; el resto por run). NO es de fiar: site_download.py acepta un fichero de la caché solo si su longitud y su sha256 coinciden con el
+      # manifiesto de referencia, y ante cualquier fallo repite la descarga entera desde Pages. Variable de repo FEED_USE_CACHE: vacía = sombra (baja todo
+      # de Pages y escribe en la línea `cache:` lo que habría hecho), true = usarla, false = ni restaurar ni guardar. Sin secretos ni permisos nuevos.
+      - name: Restore previous site cache (live)
+        if: ${{ vars.FEED_USE_CACHE != 'false' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/site-cache/live
+          key: feed2-site-live-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: feed2-site-live-v1-
+
+      - name: Restore previous site cache (closed years)
+        if: ${{ vars.FEED_USE_CACHE != 'false' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/site-cache/closed
+          key: feed2-site-closed-v1-restore-${{ github.run_id }}
+          restore-keys: feed2-site-closed-v1-
+
       - name: Download previous site (full)
         env:
           FEED_V2_INITIALIZED: ${{ vars.FEED_V2_INITIALIZED }}
-        run: python3 scripts/site_download.py --base-url "$FEED_BASE" --dest prev_site/v2 --mode full
+          FEED_USE_CACHE: ${{ vars.FEED_USE_CACHE }}
+        run: python3 scripts/site_download.py --base-url "$FEED_BASE" --dest prev_site/v2 --mode full --cache-dir "$RUNNER_TEMP/site-cache/live/v2" --cache-dir "$RUNNER_TEMP/site-cache/closed/v2"
 
       # AX-06 (FIXES_FETCH_FASE1): caché de zona horaria de yfinance conservada entre runs. Sin ella yfinance pide `chart?range=1d` a Yahoo
       # por cada símbolo y run solo para saber su zona horaria (+1 petición por símbolo, ningún dato). Se guarda SOLO tkr-tz.db (símbolo ->
@@ -327,6 +352,52 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   # Comprobación informativa FUERA del camino crítico: Pages ya sirve el sitio nuevo. Pages cachea unos minutos; un desfase no es un fallo.
+
+  # ESCALA_V2 (bloque 1): guarda en la caché de Actions el sitio que `publish` acaba de validar y desplegar (el mismo artefacto), para que el próximo
+  # `fetch` no tenga que bajarlo entero de Pages. Solo tras un despliegue correcto; sin permisos ni secretos; si falla, el próximo run baja todo de Pages
+  # como siempre (continue-on-error). Nada de lo publicado depende de este job. FEED_USE_CACHE=false lo desactiva.
+  cache-site:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && vars.FEED_USE_CACHE != 'false' }}
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - name: Check out scripts only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Download site artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site-v2
+          path: site
+
+      - name: Split site for the cache
+        id: split
+        run: python3 -S scripts/site_cache.py prepare --site site/v2 --out "$RUNNER_TEMP/site-cache" --github-output
+
+      - name: Save previous site cache (live)
+        if: ${{ steps.split.outputs.ok == 'true' }}
+        timeout-minutes: 3
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/site-cache/live
+          key: feed2-site-live-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Save previous site cache (closed years)
+        if: ${{ steps.split.outputs.ok == 'true' && steps.split.outputs.closed_any == 'true' }}
+        timeout-minutes: 3
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/site-cache/closed
+          key: ${{ steps.split.outputs.closed_key }}
+
   verify:
     needs: publish
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.publish.result == 'success' }}
