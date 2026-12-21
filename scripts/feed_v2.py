@@ -75,7 +75,7 @@ CAL_PATTERNS = (                   # (regex sobre el nombre de la publicación e
     (r"^Gross Domestic Product", "US GDP"), (r"^Personal Income and Outlays", "US Personal Income and Outlays (PCE)"),
     (r"^FOMC Press Release", "FOMC decision"), (r"Advance Monthly Sales for Retail", "US Retail Sales"),
 )
-_COIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._\-]{0,79}$")
+_COIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._\-]{0,79}$")   # se usa con fullmatch: `$` aceptaría un «\n» final
 _COIN_SYM_RE = re.compile(r"^[A-Za-z0-9.\-]{1,15}$")
 _FX_PAIR_RE = re.compile(r"^([A-Z]{3})([A-Z]{3})=X$")
 
@@ -116,7 +116,7 @@ def yahoo_http_doc(counter):
     for k, v in getattr(counter, "by", {}).items():
         n = int(v)
         if n > 0:
-            by[k if isinstance(k, str) and YAHOO_HTTP_KIND_RE.match(k) else "otro"] += n
+            by[k if isinstance(k, str) and YAHOO_HTTP_KIND_RE.fullmatch(k) else "otro"] += n
     kinds = sorted(by.items())
     if len(kinds) > YAHOO_HTTP_MAX_KINDS:                                       # tope de tamaño: lo que sobra va a "otro" (el total no cambia)
         keep, rest = kinds[:YAHOO_HTTP_MAX_KINDS - 1], kinds[YAHOO_HTTP_MAX_KINDS - 1:]
@@ -880,7 +880,7 @@ class Run:
     def fx_usd(self):
         out = {"USD": 1.0}
         for e in self.registry:
-            m = _FX_PAIR_RE.match(e["symbol"])
+            m = _FX_PAIR_RE.fullmatch(e["symbol"])
             lat = self.latest.get(e["symbol"])
             if not (m and e["unit"] == "rate" and lat and not lat.get("stale")):
                 continue
@@ -1021,7 +1021,7 @@ def clean_items(items):
     bloquear la publicación entera (el validador exige textos sin marcado)."""
     out = []
     for it in items:
-        if isinstance(it, dict) and isinstance(it.get("link"), str) and _LINK_OK_RE.match(it["link"]) and it.get("title"):
+        if isinstance(it, dict) and isinstance(it.get("link"), str) and _LINK_OK_RE.fullmatch(it["link"]) and it.get("title"):
             out.append(it)
     return out
 
@@ -1065,7 +1065,7 @@ def normalize_coins(rows, today):
             continue
         cid, sym = r.get("id"), r.get("symbol")
         price = _num(r.get("current_price"), None)
-        if not (isinstance(cid, str) and _COIN_ID_RE.match(cid) and isinstance(sym, str) and _COIN_SYM_RE.match(sym)
+        if not (isinstance(cid, str) and _COIN_ID_RE.fullmatch(cid) and isinstance(sym, str) and _COIN_SYM_RE.fullmatch(sym)
                 and price is not None and price > 0):
             continue
         name = fm._plain_text(r.get("name"), 60)
