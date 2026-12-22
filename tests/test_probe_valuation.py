@@ -84,7 +84,7 @@ def test_derivados_no_mezclan_divisas_ni_dan_pe_con_perdidas():
 
 # ------------------------------------------------------------------------------------------------ peticiones
 def test_la_primera_variante_es_la_peticion_exacta_de_yfinance_y_la_del_feed():
-    """Mismos tipos y periodos que yfinance 1.7.0 (`freq="trailing"`) y que `_valuation_request` del generador."""
+    """Mismos tipos y periodos que yfinance 1.8.0 (`freq="trailing"`) y que `_valuation_request` del generador."""
     from yfinance.scrapers import quote as yq
     now = datetime.now(timezone.utc)
     name, types, params = pv.ts_variants("AAPL", now)[0]

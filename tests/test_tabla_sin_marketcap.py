@@ -1,4 +1,4 @@
-"""D-01c: la tabla de valoración llega sin «Market Cap» (log del 2026-12-07: 0/30, «sin cap 30»). Código REAL de yfinance 1.7.0 (Ticker,
+"""D-01c: la tabla de valoración llega sin «Market Cap» (log del 2026-12-07: 0/30, «sin cap 30»). Código REAL de yfinance 1.8.0 (Ticker,
 Quote y caché lru de verdad; solo la petición HTTP es falsa, ver yf_tabla_fakes.py). Cada test afirma también lo que NO debe pasar."""
 import re
 

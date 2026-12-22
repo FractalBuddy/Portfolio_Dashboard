@@ -1,5 +1,5 @@
 """Valoración desde `info` (FIXES_VALORACION_DESDE_INFO). Criterio del dueño: los datos de valoración se sacan de Yahoo tal como Yahoo
-los sirve; no se calculan ni se derivan. Código REAL de yfinance 1.7.0 (Ticker, Quote y caché lru de verdad; solo la petición HTTP es
+los sirve; no se calculan ni se derivan. Código REAL de yfinance 1.8.0 (Ticker, Quote y caché lru de verdad; solo la petición HTTP es
 falsa, ver yf_tabla_fakes.py). Cada test afirma también lo que NO debe pasar."""
 import re
 

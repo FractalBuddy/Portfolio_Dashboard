@@ -415,7 +415,7 @@ publicable de Supabase (arriba) y, si algún día se usa el disparador externo, 
 
 ## Dependencias
 
-`requirements.in` lista las dependencias directas con rango (`yfinance>=1.7.0,<2`...: un salto de versión mayor no entra solo).
+`requirements.in` lista las dependencias directas con rango (`yfinance>=1.8.0,<2`...: un salto de versión mayor no entra solo).
 `requirements.txt` se **genera** desde él con versiones exactas y hashes de todas las transitivas, y el job `fetch` (el único que
 ejecuta código de terceros, con `FRED_API_KEY` en el entorno) lo instala con `pip install --require-hashes --no-deps`: un archivo
 cuyo hash no coincida no se instala. Para regenerarlo tras cambiar `requirements.in`:

@@ -1,6 +1,6 @@
 """Yahoo falso a nivel HTTP para FIXES_FETCH_FASE1: sustituye `yfinance.data.YfData.get` (lo que hace la petición real) por respuestas
 sintéticas deterministas y cuenta cada petición por clase (`fetch_market_data.yahoo_http_kind`). Así se ejercita el código REAL de yfinance
-1.7.0 (zona horaria, caché, parseo) sin red. Datos inventados: no son precios de nadie.
+1.8.0 (zona horaria, caché, parseo) sin red. Datos inventados: no son precios de nadie.
 
 Uso en proceso (tests) o como script en un proceso NUEVO (simula un runner nuevo: caché lru y caché de zona horaria de yfinance vacías):
 
@@ -86,7 +86,7 @@ def install(counter=None):
             return Resp({"quoteResponse": {"result": [], "error": None}})
         return Resp({"timeseries": {"result": [], "error": None}})
 
-    def fake_post(self, url, body=None, params=None, timeout=30, data=None):
+    def fake_post(self, url, body=None, params=None, timeout=30, data=None, headers=None):      # `headers`: nuevo en 1.8.0
         counter[fm.yahoo_http_kind(url, params)] += 1
         return Resp({})
 

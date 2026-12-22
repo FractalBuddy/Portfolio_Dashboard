@@ -1,4 +1,4 @@
-"""Banco (sin red) de FIXES_FETCH_FASE1: peticiones HTTP REALES a Yahoo antes y después, con el código real de yfinance 1.7.0 y del feed
+"""Banco (sin red) de FIXES_FETCH_FASE1: peticiones HTTP REALES a Yahoo antes y después, con el código real de yfinance 1.8.0 y del feed
 contra el Yahoo falso de tests/yf_http_fakes.py. Cada escenario corre en un proceso NUEVO (como un runner nuevo de Actions).
 
     python tests/bench_fetch_fase1.py            -> tabla para el informe + comprobación de salida idéntica
