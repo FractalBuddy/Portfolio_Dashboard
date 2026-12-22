@@ -246,13 +246,20 @@ futuros (`…=F`). El registro no dice qué es una acción: lo dice Yahoo (`quot
 | `as_of` | día UTC en que se pidió a Yahoo (los datos pueden ser de antes: Yahoo no da su fecha) |
 | `quote_type` | `quoteType` de Yahoo, tal cual (`EQUITY` = acción). Opcional |
 | `source` | `info` o `table`: de dónde sale la valoración (`Ticker.info` o la tabla de valoración de Yahoo), según `fetch_stock_profile` |
-| `profile` | lo que publica `parse_stock_profile`/`fetch_stock_profile` **sin divisa**, con sus nombres y convenciones de v1 (márgenes, crecimientos, ROE e `insiders_pct` en **%**; múltiplos tal cual; `analyst_count`, `recommendation_mean`). **Sin `dividend_yield`** (v1 lo deriva de tasa/precio o lo rellena con 0.0) |
+| `profile` | lo que publica `parse_stock_profile`/`fetch_stock_profile` **sin divisa**, con sus nombres y convenciones de v1 (márgenes, crecimientos, ROE e `insiders_pct` en **%**; múltiplos tal cual; `analyst_count`, `recommendation_mean`). **Sin `dividend_yield`** (v1 lo deriva de tasa/precio o lo rellena con 0.0; el de Yahoo tal cual va en `stats`) |
 | `valuation` | `market_cap`, `enterprise_value` en `currency` = divisa de cotización. No sale si se cotiza en subunidad (`GBp`…): no se sabe en qué unidad da Yahoo la cifra |
 | `price` | por acción, en `currency` = divisa de cotización tal cual (`GBp` ≠ `GBP`): `target_mean` (de v1), `targetHighPrice`, `targetLowPrice`, `targetMedianPrice` (en la banda 0,2-5× del precio y ordenados entre sí), `fiftyTwoWeekHigh`/`Low` (de Yahoo, los dos o ninguno) |
 | `per_share` | `trailingEps`, `forwardEps`, `bookValue`, `dividend_rate`: **solo** si cotización y estados van en la misma divisa (en un ADR no se sabe en cuál vienen) |
 | `financials` | `ebitda`, `total_cash`, `total_debt`, `free_cashflow` en `currency` = `financialCurrency` (la de los estados) |
-| `stats` | nombres de Yahoo, **fracciones tal cual** (0.62 = 62 %): `heldPercentInstitutions`, `shortPercentOfFloat`, `payoutRatio`, `52WeekChange`; recuentos `sharesShort`, `floatShares`, `sharesOutstanding`; `recommendationKey` |
+| `stats` | nombres de Yahoo, **fracciones tal cual** (0.62 = 62 %): `heldPercentInstitutions`, `shortPercentOfFloat`, `payoutRatio`, `52WeekChange`; **`dividend_yield` en %, no en fracción** (ver abajo); recuentos `sharesShort`, `floatShares`, `sharesOutstanding`; `recommendationKey` |
 | `calendar` | marcas de tiempo epoch (segundos, UTC) de Yahoo: `earningsTimestamp`, `earningsTimestampStart`/`End`, `exDividendDate`, `dividendDate` |
+
+**`stats.dividend_yield` (aditivo, opcional).** Es el `dividendYield` de Yahoo **tal cual**, en **%**: `0.52` = 0,52 % (no 52 %; no lo multipliques por
+100). Es el único porcentaje del bloque: el resto de razones de `stats` son fracciones. Rango admitido 0-100. No se calcula, escala, redondea ni rellena:
+si Yahoo no lo da, **no aparece** (no significa «no paga dividendo»; un `0` solo sale si lo sirve Yahoo). Tampoco aparece si no consta que venga en %:
+Yahoo usa el mismo nombre en fracción en otra de sus respuestas, así que se descarta si la respuesta que lo da en % no llegó o si no cuadra ni de lejos
+(factor 20) con la tasa anual entre el precio en la misma divisa (contraste interno, no se publica). No es el `dividend_yield` de v1 (derivado). Los
+`p.json` anteriores no lo llevan: va apareciendo según se refresca cada acción (~1 semana).
 
 Cada bloque es opcional y no sale vacío; un bloque con importes sale **solo** con su divisa conocida (3 letras, tal cual). `numberOfAnalystOpinions`
 ya está en `profile.analyst_count` y no se repite.
@@ -320,6 +327,7 @@ o peor. El manifiesto lo lista como cualquier fichero del símbolo (formato 1 y 
     "shortPercentOfFloat": 0.008,
     "payoutRatio": 0.15,
     "52WeekChange": 0.12,
+    "dividend_yield": 0.52,
     "sharesShort": 120000000,
     "floatShares": 14800000000,
     "sharesOutstanding": 14900000000,
@@ -984,6 +992,6 @@ Supabase y lo escribe el backend con dos RPC. El árbol actual del repo no conti
 | `rates`, `cpi`, `cpi_meta`, `market_mood` (sin altcoin), `fx_usd` | `macro.json` (mismas claves) |
 | `market_mood.altcoin_season` | **en sombra** (IMPL2): `crypto/altcoin_season.json`, misma definición con historial propio de CoinGecko (`crypto/h/`); `value`/`outperforming`/`total` de v1 = `index`/`beat_btc`/`n`. No sustituye todavía a v1 |
 | `staking` | no está en v2 |
-| `stocks[].market_cap`, `pe_*`, perfil de fundamentales | `s/<SYM>/p.json` (IMPL2): mismos campos de `parse_stock_profile` en `profile` (sin divisa), `valuation`, `price`, `per_share` y `financials` (con su divisa), más estadísticas de Yahoo tal cual; **sin** `dividend_yield`. v1 sigue publicando lo suyo y no lee `p.json` |
+| `stocks[].market_cap`, `pe_*`, perfil de fundamentales | `s/<SYM>/p.json` (IMPL2): mismos campos de `parse_stock_profile` en `profile` (sin divisa), `valuation`, `price`, `per_share` y `financials` (con su divisa), más estadísticas de Yahoo tal cual; `dividend_yield` no es el de v1: es el de Yahoo tal cual y va en `stats` (en %). v1 sigue publicando lo suyo y no lee `p.json` |
 | `health` | `health.json` |
 | `meta.json` (`generated_at`, `data_bytes`) | `manifest.json` (`generated_at`, `total_bytes`) |

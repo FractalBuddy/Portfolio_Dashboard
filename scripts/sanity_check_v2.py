@@ -389,6 +389,7 @@ PROFILE_SPEC = obj({
     "financials": obj({"currency": text(3, _CUR3), "ebitda": integer(-10**15, 10**15), "total_cash": integer(0, 10**15),
                        "total_debt": integer(0, 10**15), "free_cashflow": integer(-10**15, 10**15)}, required={"currency"}),
     "stats": obj(dict({k: number(lo, hi) for k, (lo, hi) in _PROFILE_STATS_FRACTIONS.items()},
+                      dividend_yield=number(0, 100),                             # `dividendYield` de Yahoo tal cual, en % (no fracción)
                       sharesShort=integer(1, 10**13), floatShares=integer(1, 10**13), sharesOutstanding=integer(1, 10**13),
                       recommendationKey=enum("strong_buy", "buy", "hold", "underperform", "sell")), required=set()),
     "calendar": obj({k: integer(PROFILE_EPOCH_MIN, 2**40) for k in ("earningsTimestamp", "earningsTimestampStart", "earningsTimestampEnd",
