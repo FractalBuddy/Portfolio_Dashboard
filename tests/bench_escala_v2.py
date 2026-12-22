@@ -75,6 +75,36 @@ def make_registry(n):
     return rows
 
 
+def make_registry_real(n):
+    """Registro sintético con el reparto del registro REAL del 20-12-2026 (358 filas): 14 % hot, 80 % warm, 6 % cold; 5 % cripto; de Yahoo, 7 % índices
+    (points), 6 % divisas (rate), 5 % subunidad y el resto en divisa (acciones/ETF/futuros); símbolos cortos (~5 caracteres) y nombres de ~15 como los reales
+    (index.json y health.json crecen con ellos). Nombres inventados."""
+    rows = []
+    for i in range(n):
+        t = (i * 37) % 100
+        tier = "hot" if t < 14 else "warm" if t < 94 else "cold"
+        if i % 20 == 10:
+            rows.append({"symbol": "RC%03d" % i if i < 1000 else "RC%d" % i, "kind": "crypto", "name": "Coin %d" % i, "currency": "USD", "unit": "currency",
+                         "tier": tier, "status": "active", "fail_streak": 0})
+            continue
+        u = (i * 53) % 100
+        if u < 7:
+            sym, cur, unit = "^R%04d" % i, "USD", "points"
+        elif u < 13:
+            sym, cur, unit = "R%04d=X" % i, "USD", "rate"
+        elif u < 18:
+            sym, cur, unit = "R%04d.L" % i, "GBp", "subunit"
+        else:
+            sym, cur, unit = "R%04d" % i, "USD", "currency"
+        rows.append({"symbol": sym, "kind": "yahoo", "name": "Synth corp %d" % i, "currency": cur, "unit": unit,
+                     "tier": tier, "status": "active", "fail_streak": 0})
+    return rows
+
+
+def registry_for(n, mix="base"):
+    return make_registry_real(n) if mix == "real" else make_registry(n)
+
+
 # ------------------------------------------------------------------------------------------------------------------------------
 # Yahoo simulado: precio = función determinista de (símbolo, fecha) (dos descargas de ventanas distintas casan, como en tests/v2_world.py) con
 # ruido por día para que los números tengan todos sus decimales (lo realista para el tamaño del JSON) y variaciones diarias < 2 %.
@@ -149,6 +179,56 @@ def install_fakes(registry, end):
 
 
 # ------------------------------------------------------------------------------------------------------------------------------
+# Composición REAL (ESCALA_V2, bloque 0): con --mix real el sitio sintético lleva además lo que el sitio publicado ya tiene y el banco original no
+# generaba: s/<SYM>/p.json (estadísticas de acciones) y crypto/h/<id>.json en régimen (~366 puntos por moneda, 76 monedas). Medido en el sitio
+# publicado el 20-12-2026: p.json medio 1.311 B; de los candidatos (acciones y ETF), ~80 % acciones (doc completo) y ~20 % no acciones (solo el tipo).
+# Valores INVENTADOS con el número de cifras de los reales (no son datos de mercado de nadie); pasan el esquema del validador.
+# ------------------------------------------------------------------------------------------------------------------------------
+def _profile_doc(sym, today):
+    h = zlib.crc32(sym.encode())
+    doc = {"schema": 2, "s": sym, "as_of": today.isoformat()}
+    if h % 5 == 4:                                       # ~20 %: ETF/fondo -> solo el tipo (como build_doc con quoteType != EQUITY)
+        doc["quote_type"] = "ETF"
+        return doc
+    f = 1 + (h % 997) / 1000.0
+    doc.update({
+        "quote_type": "EQUITY", "source": "info",
+        "profile": {"sector": "Synthetic sector %d" % (h % 11), "industry": "Synthetic industry number %d" % (h % 97), "employees": 1000 + h % 400000,
+                    "pe_trailing": round(36.59 * f, 2), "pe_forward": round(31.95 * f, 2), "ev_ebitda": round(28.84 * f, 2), "peg": round(3.71 * f, 2),
+                    "ps": round(10.25 * f, 2), "pb": round(43.79 * f, 2), "ev_revenue": round(10.33 * f, 2), "profit_margin": round(27.6 * f, 2),
+                    "operating_margin": round(33.01 * f, 2), "gross_margin": round(48.79 * f, 2), "beta": round(1.07 * f, 2),
+                    "insiders_pct": round(1.69 * f, 2), "quarterly_earnings_growth": round(11.8 * f, 2), "revenue_growth": round(11.7 * f, 2),
+                    "roe": round(42.26 * f, 2), "analyst_count": 1 + h % 50, "recommendation_mean": round(1 + (h % 400) / 100.0, 2),
+                    "dividend_5y_avg": round(0.46 * f, 2)},
+        "valuation": {"market_cap": 4908390023168 // (1 + h % 900), "enterprise_value": 4946146623488 // (1 + h % 900), "currency": "USD"},
+        "price": {"target_mean": round(350.33 * f, 2), "targetHighPrice": round(425.0 * f, 2), "targetLowPrice": round(250.0 * f, 2),
+                  "targetMedianPrice": round(360.0 * f, 2), "fiftyTwoWeekHigh": round(360.83 * f, 2), "fiftyTwoWeekLow": round(243.42 * f, 2),
+                  "currency": "USD"},
+        "per_share": {"trailingEps": round(9.23 * f, 2), "forwardEps": round(10.5729 * f, 4), "bookValue": round(7.713 * f, 3),
+                      "dividend_rate": round(1.08 * f, 2), "currency": "USD"},
+        "financials": {"ebitda": 171486003200 // (1 + h % 900), "total_cash": 56722001920 // (1 + h % 900), "total_debt": 94478999552 // (1 + h % 900),
+                       "free_cashflow": 105658376192 // (1 + h % 900), "currency": "USD"},
+        "stats": {"heldPercentInstitutions": round(0.66544 * f / 2, 5), "shortPercentOfFloat": round(0.0114 * f, 4), "payoutRatio": round(0.118 * f, 3),
+                  "52WeekChange": round(0.246485 * f, 6), "sharesShort": 164838306 // (1 + h % 50), "floatShares": 14507477291 // (1 + h % 50),
+                  "sharesOutstanding": 14532182000 // (1 + h % 50), "recommendationKey": "buy"},
+        "calendar": {"earningsTimestamp": 1793653200, "earningsTimestampStart": 1801170000, "earningsTimestampEnd": 1801170000,
+                     "exDividendDate": 1794787200, "dividendDate": 1795046400}})
+    return doc
+
+
+def install_real_mix():
+    """p.json para todos los candidatos y crypto/h rellenado entero en el primer run (régimen); el resto del código del generador, el de siempre."""
+    import crypto_history as ch
+    import feed_v2 as f2
+    import profile_v2 as pf
+    f2.Run.fetch_profile = lambda self, sym: ({"_valuation": False}, {"quoteType": "EQUITY"})
+    pf.build_doc = lambda sym, prof, info, today, registry_currency=None: _profile_doc(sym, today)
+    pf.PROFILE_MAX_PER_RUN = 10 ** 9                     # SOLO medición en régimen (en real: 60 por run, semanal escalonado)
+    ch.CRYPTO_BACKFILL_PER_RUN = 10 ** 3                 # SOLO medición en régimen (en real: 6 por run)
+    ch.CRYPTO_BACKFILL_GAP_S = 0.0
+
+
+# ------------------------------------------------------------------------------------------------------------------------------
 # Fases (subproceso)
 # ------------------------------------------------------------------------------------------------------------------------------
 def phase(args):
@@ -158,13 +238,16 @@ def phase(args):
     import sanity_check_v2 as sc
     if args.history_years:
         c.HISTORY_YEARS = args.history_years
-    reg = make_registry(args.n)
-    base = os.path.join(args.work, "n%d%s" % (args.n, "_h%d" % args.history_years if args.history_years else ""))
+    mix = getattr(args, "mix", "base")
+    reg = registry_for(args.n, mix)
+    base = os.path.join(args.work, "n%d%s%s" % (args.n, "_h%d" % args.history_years if args.history_years else "", "_real" if mix == "real" else ""))
     out = {"phase": args.phase, "n": args.n}
     t0 = time.perf_counter()
     if args.phase in ("gen1", "gen2"):
         first = args.phase == "gen1"
         install_fakes(reg, END1 if first else END2)
+        if mix == "real":
+            install_real_mix()
         run = f2.generate(reg, os.path.join(base, "run1" if first else "run2", "v2"), None if first else os.path.join(base, "run1", "v2"),
                           now=NOW1 if first else NOW2)
         out.update({"stats": dict(run.stats), "backfills": run.backfills, "yahoo_calls": run.yahoo_calls})
@@ -222,8 +305,8 @@ def measure_site(site, registry, today_year, history_years_projection=5):
             "projection_warm_cold_5y": proj}
 
 
-def run_phase(n, ph, work, hy=None):
-    cmd = [sys.executable, os.path.abspath(__file__), "phase", "--phase", ph, "--n", str(n), "--work", work]
+def run_phase(n, ph, work, hy=None, mix="base"):
+    cmd = [sys.executable, os.path.abspath(__file__), "phase", "--phase", ph, "--n", str(n), "--work", work, "--mix", mix]
     if hy:
         cmd += ["--history-years", str(hy)]
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -236,24 +319,25 @@ def main_run(args):
     os.makedirs(args.work, exist_ok=True)
     results = []
     for n in args.n:
-        reg = make_registry(n)
-        res = {"n": n, "registry": {"hot": sum(e["tier"] == "hot" for e in reg), "warm": sum(e["tier"] == "warm" for e in reg),
+        mix = getattr(args, "mix", "base")
+        reg = registry_for(n, mix)
+        res = {"n": n, "mix": mix, "registry": {"hot": sum(e["tier"] == "hot" for e in reg), "warm": sum(e["tier"] == "warm" for e in reg),
                                     "cold": sum(e["tier"] == "cold" for e in reg), "crypto": sum(e["kind"] == "crypto" for e in reg)}}
         import feed_v2_common as c
         res["registry_problems"] = c.registry_problems({"schema": 1, "symbols": reg})[:3]
         phases = ["gen1", "val1"] + ([] if args.only_first else ["gen2", "val2"])
         for ph in phases:
-            res[ph] = run_phase(n, ph, args.work)
+            res[ph] = run_phase(n, ph, args.work, mix=mix)
             print("n=%d %s %.1fs %.0f MB" % (n, ph, res[ph]["seconds"], res[ph]["max_rss_mb"]), file=sys.stderr, flush=True)
-        base = os.path.join(args.work, "n%d" % n)
+        base = os.path.join(args.work, "n%d%s" % (n, "_real" if mix == "real" else ""))
         res["site1"] = measure_site(os.path.join(base, "run1", "v2"), reg, NOW1.year)
         if not args.only_first:
             res["site2"] = measure_site(os.path.join(base, "run2", "v2"), reg, NOW2.year)
         if n in args.history5:
             for ph in ("gen1", "val1"):
-                res[ph + "_h5"] = run_phase(n, ph, args.work, 5)
+                res[ph + "_h5"] = run_phase(n, ph, args.work, 5, mix=mix)
                 print("n=%d %s (HISTORY_YEARS=5) %.1fs" % (n, ph, res[ph + "_h5"]["seconds"]), file=sys.stderr, flush=True)
-            res["site1_h5"] = measure_site(os.path.join(args.work, "n%d_h5" % n, "run1", "v2"), reg, NOW1.year)
+            res["site1_h5"] = measure_site(os.path.join(args.work, "n%d_h5%s" % (n, "_real" if mix == "real" else ""), "run1", "v2"), reg, NOW1.year)
         results.append(res)
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump(results, f, indent=1)
@@ -268,12 +352,14 @@ def main(argv=None):
     p.add_argument("--n", type=int, required=True)
     p.add_argument("--work", required=True)
     p.add_argument("--history-years", type=int, default=None)
+    p.add_argument("--mix", choices=["base", "real"], default="base", help="real: reparto del registro real + p.json + crypto/h en régimen (ESCALA_V2)")
     r = sub.add_parser("run")
     r.add_argument("--n", type=int, nargs="+", required=True)
     r.add_argument("--work", required=True)
     r.add_argument("--out", required=True)
     r.add_argument("--history5", type=int, nargs="*", default=[], help="N para los que repetir gen1/val1 con HISTORY_YEARS=5")
     r.add_argument("--only-first", action="store_true", help="solo gen1/val1 (para N grandes)")
+    r.add_argument("--mix", choices=["base", "real"], default="base", help="real: reparto del registro real + p.json + crypto/h en régimen (ESCALA_V2)")
     a = ap.parse_args(argv)
     if a.cmd == "phase":
         phase(a)

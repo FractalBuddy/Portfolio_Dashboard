@@ -142,3 +142,26 @@ Yahoo activos**, `manifest.json` ≈ 71 % de su tope (banco, cota superior), ≈
 **Para ir a +250 (≈ 500 filas)** hace falta un cambio de código decidido por el dueño, ya estudiado en `auditorias/FIXES_FEED_REINTENTO_ESCALA.md`:
 `MAX_REGISTRY_SYMBOLS` 400 → 600 y `MAX_BYTES["manifest"]` 600 KB → 900 KB (con 500 filas: sitio 80 MB, 5.207 ficheros, index 83 KB, health 60 KB caben). A 1.000
 filas el sitio (160 MB) ya no cabe en `MAX_SITE_BYTES` y habría que recortar histórico de warm/cold o partir `index.json`.
+
+**ESCALA_V2 (21-12-2026): topes para 1.000 filas, sin añadir ninguna.** Infraestructura medida en `auditorias/DISENO_ESCALA_V2.md` (banco con la composición
+del registro real) y cambiada en `auditorias/FIXES_ESCALA_V2.md`. El registro sigue en 358 filas: ahora es el **36 %** de su tope.
+
+| Tope propio | Antes | Ahora | Medido a 1.000 filas (banco) | A 2.000 |
+|---|---|---|---|---|
+| `MAX_REGISTRY_SYMBOLS` | 400 | **1.000** | 100 % (parada al 90 %: 900 filas) | no cabe |
+| `MAX_BYTES["manifest"]` | 600 KB | **1,7 MB** | 1,31 MB (77 %) | 2,6 MB: no cabe; la descarga pasa sola al formato 2 |
+| `MAX_BYTES["index"]` | 120 KB | **180 KB** | 140 KB (78 %) | 282 KB: no cabe (trocearlo, P6) |
+| `MAX_BYTES["health"]` | 200 KB | 200 KB | 120 KB (60 %) | 238 KB: no cabe (P6) |
+| `MAX_SITE_FILES` | 12.000 | **16.000** | 12.444 (78 %) | 24.804: no cabe |
+| `MAX_SITE_BYTES` | 120 MB | **215 MB** | 166 MB (77 %) | 332 MB: no cabe |
+
+**Regla de crecimiento (del dueño), con el validador:**
+* **50 %** de cualquier tope: `::warning::` «topes por encima del 50 %» (como siempre).
+* **80 %**: segundo `::warning::` «NO ampliar el registro sin decisión del dueño (parada al 90 %)». Se puede seguir publicando; no se añade ninguna tanda sin
+  revisar antes las cifras de los runs reales (Yahoo, descarga, `health.json`).
+* **90 %**: **PARADA**. El mismo aviso añade «PARADA ya alcanzada en …». No se añade ni una fila más, aunque quepa, hasta una decisión nueva (subir el tope
+  con mediciones nuevas, o partir lo que crece).
+* **100 %**: error del validador o del registro: no se publica.
+
+Con los topes nuevos lo que manda a 1.000 ya no es un tope propio sino **el tiempo de Yahoo** (~9,3 min del presupuesto de 13 en el run diario y ~16 min
+el primer run de cada mes, que aplaza símbolos): ver `DISENO_ESCALA_V2.md` § 4 antes de pasar de ~600 filas.

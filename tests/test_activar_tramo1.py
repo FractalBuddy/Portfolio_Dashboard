@@ -237,7 +237,9 @@ def escenario(tmp_path_factory):
 def test_limites_registro_cupo_y_alta_en_dos_runs_sin_pasar_del_presupuesto(escenario):
     d = escenario
     rows = d["rows"]
-    assert len(rows) == FILAS <= c.MAX_REGISTRY_SYMBOLS == 400 and c.MAX_REGISTRY_SYMBOLS - len(rows) == 42          # 42 filas de margen: un tramo 2 NO cabe
+    # REQUISITO CAMBIADO (ESCALA_V2, bloque 3): el tope pasa de 400 a 1.000 (antes: 42 filas de margen, un tramo 2 no cabía). El registro no cambia; un
+    # tramo 2 sigue necesitando decisión del dueño por la regla de parada y el tiempo de Yahoo (docs/AMPLIAR_UNIVERSO.md § 5).
+    assert len(rows) == FILAS <= c.MAX_REGISTRY_SYMBOLS == 1000 and c.MAX_REGISTRY_SYMBOLS - len(rows) == 642
     assert f2.BACKFILL_MAX_PER_RUN == 80 and math.ceil(len(TRAMO1) / f2.BACKFILL_MAX_PER_RUN) == 2
     nuevas = set(TRAMO1)
     l1, l2, l3 = (_largas(d["calls"][k]) for k in ("A1", "A2", "A3"))

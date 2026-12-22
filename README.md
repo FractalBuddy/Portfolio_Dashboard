@@ -137,6 +137,11 @@ Además, en cada run: 1 llamada a CoinGecko (250 monedas), ~5 a FRED (con clave)
 8. **Cuando el sitio esté completo** (`health.json.counts.published` iguala a los símbolos de Yahoo del registro y el cliente ya lee de él): **variable de repo `FEED_V2_INITIALIZED = true`**. A partir de ahí un 404 en
    `manifest.json` (Pages caído o reiniciado, repo recreado) **deja de tratarse como «primer run»** y pasa a ser un fallo que impide publicar (con el 404 transitorio el sitio entero se reiniciaría con ~80 de 224 símbolos). Sin la
    variable, o con otro valor, el comportamiento es el de siempre. Si algún día hay que empezar de cero a propósito (repo nuevo), borra la variable o ponla a `false` antes del primer run.
+9. *(Opcional, ESCALA_V2)* **Caché del sitio anterior: variable de repo `FEED_USE_CACHE`.** El job `cache-site` guarda en la caché de Actions el sitio que se acaba de desplegar (años cerrados por
+   contenido; el resto por run) y el `fetch` siguiente lo restaura. Sin la variable (por defecto) va **en sombra**: el sitio se baja entero de Pages como siempre y el paso *Download previous site (full)*
+   escribe la línea `cache: modo=shadow estado=… aciertos=… bajados=… rechazados=… ausentes=… respaldo=…` con lo que habría ahorrado. Cuando esa línea diga `estado=al_dia` (o `cdn_desfasado`), `rechazados=0`
+   y `bajados` pequeño durante unos días, pon **`FEED_USE_CACHE = true`**: cada fichero de la caché se acepta solo si su longitud y su sha256 coinciden con el manifiesto, el resto se baja de Pages, y ante
+   cualquier fallo se repite la descarga entera desde Pages (`respaldo=si` y un `::warning::`). **`FEED_USE_CACHE = false`** lo apaga del todo (ni restaura ni guarda). Nada de lo publicado depende de ella.
 
 Un split legítimo (o retirar símbolos a propósito) hace saltar las reglas de continuidad del validador (es justo lo que protege del ×100): lanza el workflow una vez con **allow_regression**.
 

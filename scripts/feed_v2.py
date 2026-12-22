@@ -28,6 +28,7 @@ manifest.json (formato 1: ruta -> bytes + sha256 de todo lo anterior) y, aditivo
 (formato 2: el mismo contenido partido por símbolo). El workflow lo valida con `sanity_check_v2.py` y lo publica con deploy-pages.
 """
 import argparse
+import functools
 import hashlib
 import json
 import math
@@ -95,11 +96,23 @@ def parse_z(s):
         return None
 
 
-def parse_day(s):
+def _parse_day_uncached(s):
+    """La versión de siempre, sin memoria (la usa la prueba que exige el sitio idéntico byte a byte con y sin la optimización)."""
     try:
         return datetime.strptime(str(s)[:10], "%Y-%m-%d").date()
     except ValueError:
         return None
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def _parse_day_key(key):
+    return _parse_day_uncached(key)
+
+
+def parse_day(s):
+    """Fecha (date) de los 10 primeros caracteres de `s`, o None. ESCALA_V2, bloque 2: memorizada (es una función pura de esos 10 caracteres y las mismas
+    ~520 fechas se repiten en todos los símbolos; strptime era la mitad del CPU del build). `date` es inmutable: compartir el objeto no cambia nada."""
+    return _parse_day_key(str(s)[:10])
 
 
 YAHOO_HTTP_KIND_RE = re.compile(r"^(?:chart:[a-z0-9]{1,12}|quoteSummary|timeseries|quote|search|otro)$")

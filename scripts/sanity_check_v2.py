@@ -647,10 +647,42 @@ def _try_json(path):
         return None
 
 
-def check_continuity(site, prev, new_manifest_files, latest_new, ctx):
-    """Reglas de REGRESIÓN contra el sitio publicado anteriormente (carpeta v2 con manifest.json, latest.json por símbolo y el diario del año
-    actual). Cada fallo va a ctx.regress (error, o aviso con allow_regression)."""
+def _prev_manifest(prev):
+    """Manifiesto del sitio anterior como {"files": {ruta: huella}, "generated_at": ...}: manifest.json (formato 1) si está; si no (ESCALA_V2, bloque 3:
+    el sitio anterior se bajó en formato 2 porque el 1 ya no existe o no cabe), la raíz y sus trozos, cada trozo con la huella que da la raíz. None si
+    no hay ninguno utilizable."""
     pm = _try_json(os.path.join(prev, "manifest.json"))
+    if isinstance(pm, dict) and isinstance(pm.get("files"), dict):
+        return pm
+    root = _try_json(os.path.join(prev, c.MANIFEST_ROOT))
+    if not (isinstance(root, dict) and isinstance(root.get("files"), dict) and isinstance(root.get("symbols"), dict)):
+        return None
+    files = dict(root["files"])
+    parts = [(c.shard_path(sym), dig) for sym, dig in root["symbols"].items() if c.safe_symbol(sym)]
+    groups = root.get("groups") if isinstance(root.get("groups"), dict) else {}
+    parts += [(c.CRYPTO_HIST_SHARD, dig) for g, dig in groups.items() if g == c.CRYPTO_HIST_GROUP]
+    if len(parts) != len(root["symbols"]) + len(groups):
+        return None
+    for rel, dig in parts:
+        p = os.path.join(prev, *rel.split("/"))
+        try:
+            with open(p, "rb") as f:
+                raw = f.read(c.MAX_BYTES[c.classify_path(rel)[0]] + 1)
+        except OSError:
+            return None
+        if not isinstance(dig, dict) or len(raw) != dig.get("bytes") or hashlib.sha256(raw).hexdigest() != dig.get("sha256"):
+            return None
+        sh = _try_json(p)
+        if not (isinstance(sh, dict) and isinstance(sh.get("files"), dict)):
+            return None
+        files.update(sh["files"])
+    return {"files": files, "generated_at": root.get("generated_at")}
+
+
+def check_continuity(site, prev, new_manifest_files, latest_new, ctx):
+    """Reglas de REGRESIÓN contra el sitio publicado anteriormente (carpeta v2 con su manifiesto, formato 1 o 2, latest.json por símbolo y el diario
+    del año actual). Cada fallo va a ctx.regress (error, o aviso con allow_regression)."""
+    pm = _prev_manifest(prev)
     prev_files = pm.get("files", {}) if isinstance(pm, dict) and isinstance(pm.get("files"), dict) else {}
     # generated_at no retrocede
     pg = (pm or {}).get("generated_at") if isinstance(pm, dict) else None
@@ -823,7 +855,8 @@ def check_site(site, registry, prev=None, *, today=None, allow_regression=False,
     elif docs.get("crypto") and docs["crypto"].get("stale"):
         ctx.warn("crypto/latest.json reutilizado del run anterior (CoinGecko no respondió)")
 
-    prev_ok = bool(prev) and os.path.isfile(os.path.join(prev, "manifest.json"))
+    # REQUISITO CAMBIADO (ESCALA_V2, bloque 3): un sitio anterior bajado solo en formato 2 (sin manifest.json) también sirve para la continuidad.
+    prev_ok = bool(prev) and (os.path.isfile(os.path.join(prev, "manifest.json")) or _prev_manifest(prev) is not None)
     if prev_ok:
         nm = docs.get("manifest")
         if isinstance(nm, dict) and isinstance(nm.get("files"), dict):
@@ -1042,8 +1075,9 @@ def _check_hist_group(root, hist, files, digests, ctx):
 
 
 def _check_headroom(files, n_registry, ctx):
-    """Aviso (::warning::, no bloquea ni es /fail de Healthchecks) cuando un tope pasa de HEADROOM_WARN_FRACTION (50 %). Pasarlo es un error aparte
-    (scan_files / registro): aquí solo se avisa en la franja [50 %, 100 %]."""
+    """Aviso (::warning::, no bloquea ni es /fail de Healthchecks) cuando un tope pasa de HEADROOM_WARN_FRACTION (50 %), y un segundo aviso desde
+    HEADROOM_ALERT_FRACTION (80 %) con la regla de parada al 90 %. Pasarlo es un error aparte (scan_files / registro): aquí solo se avisa en la franja
+    [50 %, 100 %]."""
     biggest = {}
     for kind, _s, _y, size in files.values():
         biggest[kind] = max(biggest.get(kind, 0), size)
@@ -1058,6 +1092,14 @@ def _check_headroom(files, n_registry, ctx):
             extra = ("; manifest.json (formato 1) crece ~1,3 KB por símbolo: el cliente debería pasar a manifest-root.json + s/<SYM>/manifest.json "
                      "(formato 2, contrato §3) antes de que llegue al tope; site_download.py tampoco puede bajarlo por encima")
         ctx.warn("topes por encima del %d %% (aviso, no bloquea): %s%s" % (round(100 * c.HEADROOM_WARN_FRACTION), "; ".join(hits), extra))
+    # ESCALA_V2 (bloque 3): aviso aparte al 80 % y regla de parada al 90 % (no se amplía el registro sin una decisión nueva del dueño). Sigue sin bloquear.
+    high = [(name, val, cap) for name, val, cap in pairs if c.HEADROOM_ALERT_FRACTION * cap <= val <= cap]
+    if high:
+        stop = [name for name, val, cap in high if val >= c.HEADROOM_STOP_FRACTION * cap]
+        ctx.warn("topes por encima del %d %%: NO ampliar el registro sin decisión del dueño (parada al %d %%)%s: %s" % (
+            round(100 * c.HEADROOM_ALERT_FRACTION), round(100 * c.HEADROOM_STOP_FRACTION),
+            "; PARADA ya alcanzada en %s" % ", ".join(stop) if stop else "",
+            "; ".join("%s %d %% (%d de %d)" % (name, round(100 * val / cap), val, cap) for name, val, cap in high)))
 
 
 def _check_symbols(files, latest_new, daily_last, ctx):

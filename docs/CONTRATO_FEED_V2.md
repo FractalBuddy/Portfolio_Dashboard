@@ -666,9 +666,11 @@ anterior, y el validador comprueba que coincide con el disco. Un cliente que qui
 mismas entradas que antes de MANIFEST_ESCALA (los ficheros listados son los mismos; `total_bytes` mide lo mismo).
 
 **Crece con el universo** (~1,3 KB por símbolo de Yahoo, medido con el sitio sintético; el 89 % son las entradas de los años diarios y la mitad de cada entrada es el
-`sha256`). Su tope es `MAX_BYTES["manifest"]` = 600 KB: con el reparto actual se llega hacia los **~460 símbolos de Yahoo** y, por encima, no solo lo rechaza el
-validador: `site_download.py` (job `fetch`) se niega a bajarlo y el workflow no puede ni empezar. El validador **avisa** (`::warning::`) desde el 50 % de este y de
-todos los topes. Mientras haga falta (el cliente del dueño lo lee) se sigue publicando completo; un cliente nuevo debe usar el formato 2.
+`sha256`). Su tope es `MAX_BYTES["manifest"]` = 1,7 MB (600 KB hasta ESCALA_V2): con la composición del registro real se llega hacia los **~1.300 símbolos**. Por
+encima lo rechaza el validador; `site_download.py` (modo `auto`, el del CI) ya no se para: baja el sitio con el formato 2. El validador **avisa** (`::warning::`)
+desde el 50 % de este y de todos los topes, y otra vez desde el 80 % (regla de parada al 90 %: `docs/AMPLIAR_UNIVERSO.md` § 5). Mientras haga falta (el cliente del
+dueño lo lee) se sigue publicando completo; un cliente nuevo debe usar el formato 2. **Un cliente que aplique su propio tope de 600 KB a este fichero tendrá que
+subirlo antes de que el registro pase de ~450 símbolos** (el contenido y la forma no cambian; solo crece).
 
 <!-- ejemplo:manifest -->
 ```json

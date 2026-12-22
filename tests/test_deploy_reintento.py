@@ -17,6 +17,7 @@ import re
 
 import pytest
 
+from test_workflow_cache_v2 import fetch_sin_cache_sitio
 from test_workflows import _exe, bash, calls, load, step
 
 V2 = "publish-feed-v2.yml"
@@ -54,7 +55,10 @@ def problemas(wf):
     out = []
     jobs = wf["jobs"]
     for jn, h in UNCHANGED.items():
-        if _sha(jobs[jn]) != h:
+        # REQUISITO CAMBIADO (ESCALA_V2, bloque 1): fetch gana la restauración de la caché del sitio anterior; sin ella (tests/test_workflow_cache_v2.py)
+        # tiene que seguir dando la huella de antes. El job nuevo `cache-site` no toca ninguno de estos.
+        job = fetch_sin_cache_sitio(jobs[jn]) if jn == "fetch" else jobs[jn]
+        if _sha(job) != h:
             out.append("el job %s ha cambiado" % jn)
     pub = jobs["publish"]
     steps = pub["steps"]

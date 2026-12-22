@@ -148,6 +148,10 @@ def test_ax06_el_job_fetch_sin_la_cache_es_identico_al_de_antes(wf_name):
     import hashlib
     build_step, before = FETCH_BEFORE[wf_name]
     job = copy.deepcopy(_wf(wf_name)["jobs"]["fetch"])
+    if wf_name == "publish-feed-v2.yml":
+        # REQUISITO CAMBIADO (ESCALA_V2, bloque 1): también se quita lo añadido después (caché del sitio anterior, tests/test_workflow_cache_v2.py).
+        from test_workflow_cache_v2 import fetch_sin_cache_sitio
+        job = fetch_sin_cache_sitio(job)
     added = ("yfinance timezone cache key", "Restore yfinance timezone cache", "Save yfinance timezone cache")
     assert sum(1 for s in job["steps"] if s.get("name") in added) == 3
     job["steps"] = [s for s in job["steps"] if s.get("name") not in added]
