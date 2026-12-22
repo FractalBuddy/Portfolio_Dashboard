@@ -63,6 +63,11 @@ FAIL_CLASSES = ("empty", "http_error", "timeout", "parse", "unit", "suspect")   
 DROP_REASONS = ("close_missing", "close_not_finite", "close_le_0", "spike", "price_range", "unknown")  # motivo de una barra descartada; `unknown` = anotada antes de registrar el motivo
 DROPPED_KEEP = 50                  # fechas descartadas que se recuerdan por símbolo en health.json (el tope de arriba ya las corta mucho antes)
 INTRADAY_MAX_BARS = 800
+# Refresco warm escalonado (DISENO_ESCALA_V2 § 4.1), APAGADO: con WARM_STAGGER = False y sin la variable FEED_WARM_STAGGER=true, nada cambia. Encendido, cada
+# run refresca como mucho ceil(warm / WARM_STAGGER_RUNS_PER_DAY) de los warm que tocan, los más antiguos primero, en vez de todos en el primer run del día.
+WARM_STAGGER = False
+WARM_STAGGER_RUNS_PER_DAY = 8      # runs con trabajo al día que se esperan; si hay menos, un warm tarda más de un día en volver a tocar
+WARM_STAGGER_MAX_AGE_HOURS = 96    # un warm sin refrescar desde hace más entra aunque no quede cupo (cubre el fin de semana; el validador admite 6 días)
 V2_YAHOO_BUDGET_SECONDS = 13 * 60
 V2_HARD_BUDGET_SECONDS = 17 * 60   # BE-12: tope global del run (el job tiene más margen para descargar el sitio anterior y subir el artefacto)
 CRYPTO_TOP_N = 250
@@ -114,6 +119,12 @@ def parse_day(s):
     """Fecha (date) de los 10 primeros caracteres de `s`, o None. ESCALA_V2, bloque 2: memorizada (es una función pura de esos 10 caracteres y las mismas
     ~520 fechas se repiten en todos los símbolos; strptime era la mitad del CPU del build). `date` es inmutable: compartir el objeto no cambia nada."""
     return _parse_day_key(str(s)[:10])
+
+
+def warm_stagger_on():
+    """¿Refresco warm escalonado? La variable FEED_WARM_STAGGER manda si vale exactamente `true` o `false`; vacía u otra cosa, la constante."""
+    v = os.environ.get("FEED_WARM_STAGGER", "").strip().lower()
+    return v == "true" if v in ("true", "false") else WARM_STAGGER
 
 
 YAHOO_HTTP_KIND_RE = re.compile(r"^(?:chart:[a-z0-9]{1,12}|quoteSummary|timeseries|quote|search|otro)$")
@@ -439,6 +450,27 @@ class Run:
             return True
         return (self.now - last_ok) >= timedelta(hours=c.TIER_MIN_INTERVAL_HOURS[entry["tier"]])
 
+    def stagger_warm(self, due):
+        """Quita de `due` los warm que no caben en el cupo de este run (se quedan como los que no tocan: se conserva lo publicado, sin contarlos como
+        aplazados ni fallidos). Nunca recorta hot, cold, un alta (sin `last_ok`), un reintento semanal de `invalid`/`delisted` ni un warm con más de
+        WARM_STAGGER_MAX_AGE_HOURS; estos últimos gastan cupo. Orden: el que lleva más tiempo sin INTENTARSE (así uno que falla no acapara el cupo)."""
+        total = sum(1 for e in self.registry if e["kind"] == "yahoo" and e["tier"] == "warm" and self.status_of(e) == "active")
+        late, wait = 0, []
+        for i, e in enumerate(due):
+            st = self.prev_state.get(e["symbol"]) or {}
+            ok = parse_z(st.get("last_ok"))
+            if e["tier"] != "warm" or self.status_of(e) != "active" or ok is None:
+                continue
+            if self.now - ok > timedelta(hours=WARM_STAGGER_MAX_AGE_HOURS):
+                late += 1
+            else:
+                wait.append((max(ok, parse_z(st.get("last_try")) or ok), i, e["symbol"]))
+        quota = max(0, -(-total // WARM_STAGGER_RUNS_PER_DAY) - late)
+        out = {sym for _t, _i, sym in sorted(wait)[quota:]}
+        log("  warm escalonado: %d activos, %d tocaban, %d con más de %d h, %d esperan a otro run" % (
+            total, late + len(wait), late, WARM_STAGGER_MAX_AGE_HOURS, len(out)))
+        return [e for e in due if e["symbol"] not in out]
+
     # -- Un símbolo ----------------------------------------------------------------------------------------------------------
     def update_symbol(self, entry):
         """Descarga, valida y escribe un símbolo. Devuelve ('ok'|'fail'|'deferred', motivo)."""
@@ -641,6 +673,8 @@ class Run:
                 due.append(e)
         pos = {e["symbol"]: i for i, e in enumerate(entries)}
         due.sort(key=lambda e: (order[e["tier"]], pos[e["symbol"]]))
+        if warm_stagger_on() and not self.force_all:
+            due = self.stagger_warm(due)
         self.stats["due"] = len(due)
         results = {}
         for e in due:
