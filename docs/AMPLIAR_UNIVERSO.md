@@ -166,5 +166,9 @@ del registro real) y cambiada en `auditorias/FIXES_ESCALA_V2.md`. El registro si
 **`index.json` y `health.json` por trozos** (`auditorias/FIXES_INDEX_HEALTH_TROZOS.md`): ya se publican los trozos, además de los enteros. Para pasar de ~1.300 filas
 faltan tres decisiones: que el cliente lea los trozos (contrato § 3), `MONOLITH_REQUIRED = False` y subir `MAX_REGISTRY_SYMBOLS`, `MAX_SITE_FILES` y `MAX_SITE_BYTES`.
 
+**Warm escalonado, apagado** (`auditorias/FIXES_WARM_ESCALONADO.md`): con `WARM_STAGGER = True` en `scripts/feed_v2.py` (o `FEED_WARM_STAGGER=true` en el entorno
+del paso «Build feed v2», que hoy el workflow **no** pasa), cada run refresca 1/8 de los warm en vez de todos en el primero del día. Solo tiene sentido con ~8 runs al
+día o más: con 3, un warm tardaría hasta 4 días en refrescarse. Es una decisión del dueño antes de pasar de ~800 filas.
+
 Con los topes nuevos lo que manda a 1.000 ya no es un tope propio sino **el tiempo de Yahoo** (~9,3 min del presupuesto de 13 en el run diario y ~16 min
 el primer run de cada mes, que aplaza símbolos): ver `DISENO_ESCALA_V2.md` § 4 antes de pasar de ~600 filas.
