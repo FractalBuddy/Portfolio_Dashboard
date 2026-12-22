@@ -204,14 +204,14 @@ def test_latest_y_todo_lo_demas_identico_con_y_sin_p_json(world, tmp_path, monke
     extra = {r for r in fa if r.endswith("/p.json")}
     assert set(fa) - set(fb) == extra == {"s/AAPL/p.json", "s/SWDA.L/p.json", "s/EIMI.L/p.json"} and set(fb) <= set(fa)
     for rel in fb:
-        if rel in ("health.json", "manifest.json", "manifest-root.json") or rel.endswith("/manifest.json"):
+        if rel in ("health.json", "health-root.json", "manifest.json", "manifest-root.json") or rel.endswith("/manifest.json"):
             continue
         assert fa[rel] == fb[rel], rel                                      # latest.json, d/, i.json, index, crypto, macro, news: byte a byte
     ha, hb = json.loads(fa["health.json"]), json.loads(fb["health.json"])
     ha["run"].pop("duration_s"), hb["run"].pop("duration_s")
     assert ha == hb
     ma, mb = json.loads(fa["manifest.json"]), json.loads(fb["manifest.json"])
-    assert {k: v for k, v in ma["files"].items() if k not in extra and k != "health.json"} == {k: v for k, v in mb["files"].items() if k != "health.json"}
+    assert {k: v for k, v in ma["files"].items() if k not in extra and not k.startswith("health")} == {k: v for k, v in mb["files"].items() if not k.startswith("health")}
     for sym in ("AAPL", "SWDA.L", "EIMI.L"):
         sa, sb = json.loads(fa["s/%s/manifest.json" % sym]), json.loads(fb["s/%s/manifest.json" % sym])
         assert set(sa["files"]) - set(sb["files"]) == {"s/%s/p.json" % sym}

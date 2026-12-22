@@ -35,7 +35,8 @@ FILAS = 358
 SEG_POR_PETICION = 0.46          # medido en real el 19-11 (docs/AMPLIAR_UNIVERSO.md § 4); estimación, no medida de este test
 T0 = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)      # lunes; fecha de la sonda
 FIN_DATOS = date(2026, 12, 11)                               # última barra «de ayer» (viernes)
-GLOBALES = {"index.json", "health.json", "manifest.json", c.MANIFEST_ROOT}
+# REQUISITO CAMBIADO (index/health por trozos): los trozos dicen lo mismo que los enteros (lo exige el validador), que son los que se comparan fila a fila.
+GLOBALES = {"index.json", "health.json", "manifest.json", c.MANIFEST_ROOT, "index-root.json", "index/000.json", "health-root.json", "health/000.json"}
 
 
 def _raw():

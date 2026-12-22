@@ -345,6 +345,49 @@ MANIFEST_FORMAT = 2
 MANIFEST_ROOT = "manifest-root.json"
 MANIFEST_KINDS = ("manifest", "manifest_root", "manifest_shard", "crypto_hist_shard")
 
+# `index` y `health` por trozos (aditivo; formato 2 de cada uno): `<nombre>-root.json` (todo menos `symbols`, más la lista de trozos con su huella) y
+# `<nombre>/<NNN>.json` (SPLIT_ROWS símbolos por trozo, en el orden del fichero entero). Son ficheros de DATOS globales: los dos manifiestos los listan como a
+# cualquier otro (la raíz del formato 2 admite 20 globales: 6 + 2 raíces + 2 x MAX_SPLIT_SHARDS = 20, es decir hasta 3.000 símbolos).
+SPLIT_NAMES = ("index", "health")
+SPLIT_FORMAT = 2
+SPLIT_ROWS = 500
+MAX_SPLIT_SHARDS = 6
+# True (hoy): `index.json` y `health.json` son obligatorios; si no caben en su tope, el validador no publica (como siempre). False: el que NO quepa se
+# omite y quedan solo sus trozos (el que cabe se publica igual). Decisión del dueño: un cliente que solo lea el fichero entero recibiría un 404.
+MONOLITH_REQUIRED = True
+
+
+def split_root_path(name):
+    return "%s-root.json" % name
+
+
+def split_shard_path(name, i):
+    return "%s/%03d.json" % (name, i)
+
+
+def join_split(name, root, shards):
+    """Documento entero (`index.json` / `health.json`) a partir de la raíz y sus trozos YA leídos, en orden; None si no encajan. No comprueba huellas."""
+    fmt = name + "_format"
+    if not isinstance(root, dict) or root.get(fmt) != SPLIT_FORMAT or not isinstance(root.get("shards"), list) or len(root["shards"]) != len(shards):
+        return None
+    symbols = [] if name == "index" else {}
+    for i, sh in enumerate(shards):
+        part = sh.get("symbols") if isinstance(sh, dict) and sh.get(fmt) == SPLIT_FORMAT and sh.get("shard") == i else None
+        if not isinstance(part, type(symbols)):
+            return None
+        if name == "index":
+            symbols += part
+        elif set(part) & set(symbols):
+            return None
+        else:
+            symbols.update(part)
+    if root.get("total") != len(symbols):
+        return None
+    doc = {k: v for k, v in root.items() if k not in (fmt, "total", "shards")}
+    doc["symbols"] = symbols
+    return doc
+
+
 _SYM_PART = r"[A-Za-z0-9.^=\-]{1,15}"
 PATH_RES = {
     "index": re.compile(r"^index\.json$"),
@@ -362,6 +405,10 @@ PATH_RES = {
     "macro": re.compile(r"^macro\.json$"),
     "news": re.compile(r"^news\.json$"),
     "health": re.compile(r"^health\.json$"),
+    "index_root": re.compile(r"^index-root\.json$"),
+    "index_shard": re.compile(r"^index/\d{3}\.json$"),
+    "health_root": re.compile(r"^health-root\.json$"),
+    "health_shard": re.compile(r"^health/\d{3}\.json$"),
 }
 
 
@@ -397,6 +444,9 @@ MAX_BYTES = {
     "crypto_hist": 24_000, "crypto_hist_shard": 40_000, "altcoin": 2_000,
     # IMPL2, bloque 3: estadísticas de una acción, objetivo 1,5-3 KB (unos 60 campos como mucho).
     "profile": 6_000,
+    # index/health por trozos: un trozo lleno (500 símbolos) mide ~70 KB (index) y ~60 KB (health) con la composición del banco, no depende de N.
+    # La raíz del índice lleva `lists` (~8 B por símbolo y lista); la de health, `run`, `counts` y `problems` (acotados a 40 símbolos por lista).
+    "index_root": 120_000, "index_shard": 160_000, "health_root": 60_000, "health_shard": 160_000,
 }
 # ESCALA_V2 (bloque 3): index 120 KB -> 180 KB, manifest 600 KB -> 1,7 MB, sitio 120 MB -> 215 MB y 12.000 -> 16.000 ficheros. Medido con el banco
 # (composición real) a 1.000 símbolos: index 140 KB (78 %), manifest 1,31 MB (77 %), 166 MB (77 %) y 12.444 ficheros (78 %): todo por debajo del aviso del

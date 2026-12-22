@@ -24,6 +24,10 @@ https://<usuario>.github.io/<repo>/v2/crypto/altcoin_season.json  altcoin season
 https://<usuario>.github.io/<repo>/v2/macro.json                FX, tipos, IPC, VIX, Fear & Greed, calendario
 https://<usuario>.github.io/<repo>/v2/news.json                 titulares (campo `watchlist`, no `positions`)
 https://<usuario>.github.io/<repo>/v2/health.json               salud del run y estado de cada símbolo
+https://<usuario>.github.io/<repo>/v2/index-root.json           índice por trozos: cabecera, listas y huella de cada trozo (formato 2 del índice)
+https://<usuario>.github.io/<repo>/v2/index/<NNN>.json          trozo del índice: 500 símbolos (000, 001…)
+https://<usuario>.github.io/<repo>/v2/health-root.json          salud por trozos: todo menos `symbols`, y la huella de cada trozo
+https://<usuario>.github.io/<repo>/v2/health/<NNN>.json         trozo del estado por símbolo: 500 símbolos
 https://<usuario>.github.io/<repo>/v2/manifest.json             ruta -> bytes + sha256 de todo lo anterior (formato de manifiesto 1)
 https://<usuario>.github.io/<repo>/v2/manifest-root.json        ficheros globales + huella del trozo de cada símbolo (formato 2, desde MANIFEST_ESCALA)
 https://<usuario>.github.io/<repo>/v2/s/<SYM>/manifest.json     trozo del manifiesto: los ficheros de ese símbolo (formato 2)
@@ -129,6 +133,77 @@ lista **completa**; desde F6 hay una, `top50-mcap@2026-11-27` (50 símbolos; sin
 mismo `index.json` (pueden estar `dormant`, sin datos). El validador del job `publish` exige que `lists` sea **exactamente** lo que valida el registro del repo
 (tantos símbolos como el tamaño declarado, fuente `https`, `as_of` = fecha del id); una lista incompleta no se publica nunca. Un cliente que no conozca la clave
 debe ignorarla.
+
+### `index-root.json` + `index/<NNN>.json` (aditivo: el índice por trozos)
+Los **mismos datos** que `index.json`, partidos para cuando el registro crezca (un `index.json` de ~1.300 símbolos ya no cabe en su tope de 180 KB). `index.json`
+se sigue publicando **igual** mientras quepa; un cliente que solo lea ese no tiene que cambiar nada hoy.
+
+* **Raíz**: `index_format` = `2` (un número distinto = forma que no conoces: usa `index.json`), `generated_at` y, si las hay, `lists` (idénticos a los de
+  `index.json`), `total` (número de símbolos) y `shards`, en orden: `path` (relativa a `/v2/`), `n` (símbolos), `bytes` y `sha256` del trozo.
+* **Trozo**: `index_format`, `shard` (su posición, desde 0) y `symbols`: 500 filas como las de `index.json` (el último, las que queden), en el orden del registro.
+  **No lleva `generated_at`**: si sus filas no cambian, el trozo y su huella tampoco. Unir los `symbols` de los trozos en orden da los de `index.json`.
+* No hay un mapa símbolo → trozo: un alta o una baja puede mover un símbolo de trozo.
+
+<!-- ejemplo:index_root -->
+```json
+{
+  "schema": 2,
+  "index_format": 2,
+  "generated_at": "2026-10-26T18:00:00Z",
+  "total": 9,
+  "shards": [
+    {
+      "path": "index/000.json",
+      "n": 9,
+      "bytes": 1293,
+      "sha256": "c4aa0c6de88d966a6e427ef5a8fb3778d5ad61822c0e194f7ffcc6363aa87427"
+    }
+  ]
+}
+```
+<!-- /ejemplo -->
+
+<!-- ejemplo:index_shard -->
+```json
+{
+  "schema": 2,
+  "index_format": 2,
+  "shard": 0,
+  "symbols": [
+    {
+      "s": "^GSPC",
+      "kind": "yahoo",
+      "name": "S&P 500",
+      "currency": "USD",
+      "unit": "points",
+      "tier": "hot",
+      "as_of": "2026-10-27",
+      "status": "active"
+    },
+    {
+      "s": "AAPL",
+      "kind": "yahoo",
+      "name": "Apple",
+      "currency": "USD",
+      "unit": "currency",
+      "tier": "hot",
+      "as_of": "2026-10-27",
+      "status": "active"
+    }
+  ]
+}
+```
+<!-- /ejemplo -->
+
+**Qué tiene que hacer el cliente** (antes de que el registro pase de ~1.000 símbolos; hasta entonces es opcional):
+1. Pedir `index-root.json` donde hoy pide `index.json` y comparar `generated_at`. Si da 404 o `index_format` no es `2`, leer `index.json` como siempre.
+2. Pedir **solo** los trozos cuyo `sha256` no sea el que tiene guardado; comprobar `bytes` y `sha256`; unir `symbols` en el orden de `shards` y comprobar que son `total`.
+3. Si un trozo no casa con la raíz (Pages puede servir unos minutos ficheros de dos runs distintos), quedarse con el índice anterior completo y reintentar más tarde;
+   nunca mezclar trozos de dos raíces.
+4. No suponer cuántos trozos hay ni el tamaño de cada uno: manda `shards`. No pedir rutas que no tengan la forma `index/<3 cifras>.json`.
+
+Ahorro real: `as_of` cambia una vez al día en casi todos los símbolos, así que un trozo cambia ~1-2 veces al día (no en cada run); con menos de 500 símbolos hay un
+solo trozo.
 
 ### `s/<SYM>/latest.json`
 Precio y cambios. `change_pct_7d` y `volume_ratio` pueden ser `null`. `sparkline` son los últimos ≤30 cierres (el último es `price`).
@@ -668,6 +743,105 @@ símbolos activos del registro o si Yahoo cae a nivel global.
 ```
 <!-- /ejemplo -->
 
+### `health-root.json` + `health/<NNN>.json` (aditivo: la salud por trozos)
+La misma idea que el índice por trozos, con `health_format` = `2`: la raíz lleva **todo `health.json` menos `symbols`** (`run`, `counts`, `problems`, `crypto_history`…) y
+`total` + `shards`; cada trozo, `symbols` = `{símbolo: estado}` de hasta 500 símbolos. `health.json` se sigue publicando igual mientras quepa (200 KB: ~1.670 símbolos).
+Un cliente que solo mira `counts` y `problems` puede leer **solo** la raíz (unos pocos KB) y olvidarse de los trozos. El estado cambia en cada run (`last_ok`), así que aquí los
+trozos no ahorran descargas: existen por el tope. El run siguiente lee su estado de `health.json` y, si no está, de los trozos.
+
+<!-- ejemplo:health_root -->
+```json
+{
+  "schema": 2,
+  "health_format": 2,
+  "generated_at": "2026-10-26T18:00:00Z",
+  "run": {
+    "duration_s": 0.0,
+    "yahoo_calls": 10,
+    "yahoo_requests": 0,
+    "http_requests": {},
+    "yahoo_rate_limited": 0,
+    "yahoo_abandoned": false,
+    "budget_exhausted": false,
+    "yahoo_http": {
+      "total": 0,
+      "by_kind": {}
+    }
+  },
+  "counts": {
+    "due": 5,
+    "updated": 5,
+    "failed": 0,
+    "carried_stale": 0,
+    "deferred": 0,
+    "backfilled": 0,
+    "unit_mismatch": 0,
+    "crypto": 60,
+    "outage": 0,
+    "suspect": 0,
+    "registry": 9,
+    "published": 7,
+    "rebased": 0,
+    "dropped_bars": 0
+  },
+  "problems": {
+    "unit_mismatch": {},
+    "failed": {},
+    "rebased": [],
+    "deferred": [],
+    "frozen": [],
+    "suspect": [],
+    "dropped_bars": {}
+  },
+  "crypto_history": {
+    "coins": 60,
+    "days_min": 367,
+    "days_median": 367,
+    "index_status": "ok"
+  },
+  "total": 7,
+  "shards": [
+    {
+      "path": "health/000.json",
+      "n": 7,
+      "bytes": 928,
+      "sha256": "7ba58edc5caf403a47a4c3c8f3632269f164567bc746a32652d4cd29aecec622"
+    }
+  ]
+}
+```
+<!-- /ejemplo -->
+
+<!-- ejemplo:health_shard -->
+```json
+{
+  "schema": 2,
+  "health_format": 2,
+  "shard": 0,
+  "symbols": {
+    "^GSPC": {
+      "fail_streak": 0,
+      "status": "active",
+      "last_ok": "2026-10-26T18:00:00Z",
+      "last_try": "2026-10-26T18:00:00Z",
+      "tier": "hot"
+    },
+    "AAPL": {
+      "fail_streak": 0,
+      "status": "active",
+      "last_ok": "2026-10-26T18:00:00Z",
+      "last_try": "2026-10-26T18:00:00Z",
+      "tier": "hot"
+    }
+  }
+}
+```
+<!-- /ejemplo -->
+
+**Cuando el entero no quepa.** Hoy (`MONOLITH_REQUIRED = True` en `feed_v2_common`) `index.json` y `health.json` son obligatorios: si uno pasa de su tope, el run **no se publica**,
+como siempre. Con `False` (decisión del dueño, después de que el cliente lea los trozos) el que no quepa deja de publicarse (404) y quedan sus trozos. El validador exige siempre
+que trozos y entero digan lo mismo, y no admite que falte un entero que cabe. Con esta forma caben hasta 3.000 símbolos.
+
 ### `manifest.json` (formato de manifiesto 1)
 Ruta → bytes y sha256 de **todos** los ficheros de datos (menos él mismo y menos los manifiestos de formato 2, que no son datos). El run siguiente verifica con él cada descarga del sitio
 anterior, y el validador comprueba que coincide con el disco. Un cliente que quiera integridad puede verificar lo que descarga. **No cambia** con el formato 2: mismas claves y
@@ -685,7 +859,7 @@ subirlo antes de que el registro pase de ~450 símbolos** (el contenido y la for
 {
   "schema": 2,
   "generated_at": "2026-10-26T18:00:00Z",
-  "total_bytes": 1823067,
+  "total_bytes": 1826291,
   "files": {
     "index.json": {
       "bytes": 1304,
@@ -708,7 +882,7 @@ subirlo antes de que el registro pase de ~450 símbolos** (el contenido y la for
 Describe **los mismos ficheros de datos** que `manifest.json`, partidos en dos niveles, para que el cliente no tenga que bajar ~1,3 KB por símbolo cada vez que cambia el índice:
 
 * **Raíz** `manifest-root.json`: `manifest_format` = `2`; `generated_at` y `total_bytes` **iguales** a los de `manifest.json` (mismo run, mismos datos); `files` = bytes y sha256
-  de los ficheros **globales** (`index.json`, `health.json`, `macro.json`, `news.json`, `crypto/latest.json`); `symbols` = por cada símbolo **con ficheros**, bytes y sha256 de
+  de los ficheros **globales** (`index.json`, `health.json`, sus raíces y trozos, `macro.json`, `news.json`, `crypto/latest.json`…; la lista puede crecer); `symbols` = por cada símbolo **con ficheros**, bytes y sha256 de
   **su trozo** (~105 B por símbolo: ~0,3 MB a 3.000 símbolos; tope `MAX_BYTES["manifest_root"]` = 600 KB). Un símbolo sin ficheros (cripto, o de Yahoo aún sin datos) no aparece.
 * **Trozo** `s/<SYM>/manifest.json`: `manifest_format` = `2`, `s` y `files` = bytes y sha256 de **todos** los ficheros de ese símbolo (`latest.json`, `d/<AAAA>.json`, `i.json`),
   con la ruta completa desde `/v2/`. **No lleva `generated_at`** a propósito: si los ficheros del símbolo no cambian, el trozo es idéntico byte a byte y su huella en la raíz
@@ -725,7 +899,7 @@ Describe **los mismos ficheros de datos** que `manifest.json`, partidos en dos n
   "schema": 2,
   "manifest_format": 2,
   "generated_at": "2026-10-26T18:00:00Z",
-  "total_bytes": 1823067,
+  "total_bytes": 1826291,
   "files": {
     "index.json": {
       "bytes": 1304,

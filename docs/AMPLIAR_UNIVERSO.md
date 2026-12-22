@@ -163,5 +163,8 @@ del registro real) y cambiada en `auditorias/FIXES_ESCALA_V2.md`. El registro si
   con mediciones nuevas, o partir lo que crece).
 * **100 %**: error del validador o del registro: no se publica.
 
+**`index.json` y `health.json` por trozos** (`auditorias/FIXES_INDEX_HEALTH_TROZOS.md`): ya se publican los trozos, además de los enteros. Para pasar de ~1.300 filas
+faltan tres decisiones: que el cliente lea los trozos (contrato § 3), `MONOLITH_REQUIRED = False` y subir `MAX_REGISTRY_SYMBOLS`, `MAX_SITE_FILES` y `MAX_SITE_BYTES`.
+
 Con los topes nuevos lo que manda a 1.000 ya no es un tope propio sino **el tiempo de Yahoo** (~9,3 min del presupuesto de 13 en el run diario y ~16 min
 el primer run de cada mes, que aplaza símbolos): ver `DISENO_ESCALA_V2.md` § 4 antes de pasar de ~600 filas.

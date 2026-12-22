@@ -329,7 +329,9 @@ def test_limites_las_filas_dormant_y_la_lista_no_anaden_ficheros_y_el_manifest_a
     f1, f2_ = files(o1), files(o2)
     assert set(f1) == set(f2_)
     changed = {k for k in f1 if f1[k] != f2_[k]}
-    assert changed <= {"index.json", "health.json", "manifest.json", c.MANIFEST_ROOT}, changed
+    # REQUISITO CAMBIADO (index/health por trozos): también sus raíces y trozos, que dicen lo mismo que los enteros.
+    assert changed <= {"index.json", "health.json", "manifest.json", c.MANIFEST_ROOT, "index-root.json", "index/000.json", "health-root.json",
+                       "health/000.json"}, changed
     d_index = f2_["index.json"] - f1["index.json"]
     d_lists = len(c.dumps({"lists": c.index_lists(lists)}).encode()) - len("{}")
     assert 0 < d_lists < d_index < 2500

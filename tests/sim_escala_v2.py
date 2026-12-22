@@ -114,7 +114,7 @@ def main(argv=None):
         h2["run"].pop("duration_s")
         print("  frente al build desde el sitio anterior original (sin caché): %d ficheros; distintos: %s; health.json igual salvo duration_s: %s" % (
             len(t_new), diff, h1 == h2))
-        assert set(diff) <= {"health.json", "manifest.json", "manifest-root.json"} and h1 == h2
+        assert set(diff) <= {"health.json", "health-root.json", "manifest.json", "manifest-root.json"} and h1 == h2
 
         print("\n== 4. publish: descarga propia (validate, sin caché) y validación")
         genv = os.path.join(tmp, "github_env")

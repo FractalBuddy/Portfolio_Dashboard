@@ -697,7 +697,7 @@ def check_continuity(site, prev, new_manifest_files, latest_new, ctx):
         ctx.regress("el sitio pesa %d bytes, menos del %d %% del anterior (%d)" % (new_total, int(MIN_SIZE_RATIO_VS_PREV * 100), prev_total))
     # símbolos que desaparecen
     prev_syms = {m.group(1) for rel in prev_files for m in [c.PATH_RES["latest"].match(rel)] if m}
-    index = _try_json(os.path.join(site, "index.json")) or {}
+    index = getattr(ctx, "index", None) or _try_json(os.path.join(site, "index.json")) or {}
     status = {r.get("s"): r.get("status") for r in index.get("symbols", []) if isinstance(r, dict)}
     lost = sorted(s for s in prev_syms if s not in latest_new and status.get(s, "active") == "active")
     tol = max(MIN_LOST_SYMBOLS_TOLERATED, int(MAX_LOST_SYMBOLS_FRACTION * len(prev_syms)))
@@ -778,11 +778,12 @@ def check_site(site, registry, prev=None, *, today=None, allow_regression=False,
     files, _total = scan_files(site, ctx)
     if not files:
         return ctx.errors + ["el sitio está vacío"], []
-    for req in ("index.json", "manifest.json", c.MANIFEST_ROOT, "health.json", "macro.json", "news.json"):
+    split_req = tuple(c.split_root_path(n) for n in c.SPLIT_NAMES) + (tuple(n + ".json" for n in c.SPLIT_NAMES) if c.MONOLITH_REQUIRED else ())
+    for req in split_req + ("manifest.json", c.MANIFEST_ROOT, "macro.json", "news.json"):
         if req not in files:
             ctx.err("falta %s" % req)
 
-    docs, latest_new, daily_last, daily_years, shards = {}, {}, {}, {}, {}
+    docs, latest_new, daily_last, daily_years, shards, split = {}, {}, {}, {}, {}, {}
     for rel, (kind, sym, year, _size) in sorted(files.items()):
         if sym is not None and sym not in ctx.reg:
             continue                                                            # ya es un error (scan_files): no se sigue con un símbolo desconocido
@@ -822,14 +823,20 @@ def check_site(site, registry, prev=None, *, today=None, allow_regression=False,
         elif kind == "crypto_hist":
             check_crypto_hist_doc(doc, rel, ctx)
             _scan_strings(doc, rel, ctx)
+        elif kind.endswith(("_root", "_shard")):                                # index/health por trozos (los manifiestos ya están en SPECS)
+            split[rel] = doc
+            _scan_strings(doc, rel, ctx)
         elif kind == "intraday":
             check_intraday_doc(doc, sym, ctx, rel)
             if ctx.reg[sym]["tier"] != "hot":
                 ctx.err("%s: solo los símbolos hot llevan intradía" % rel)
 
+    digests = _digests(site, files)
+    for name in c.SPLIT_NAMES:
+        _check_split(name, docs, split, files, digests, ctx)
+    ctx.index = docs.get("index") if isinstance(docs.get("index"), dict) else None
     _check_index(docs.get("index"), ctx)
     _check_health(docs.get("health"), ctx)
-    digests = _digests(site, files)
     _check_manifest(docs.get("manifest"), files, digests, ctx)
     _check_manifest_v2(docs.get("manifest_root"), shards, docs.get("manifest"), files, digests, ctx)
     _check_headroom(files, len(registry), ctx)
@@ -877,6 +884,60 @@ def check_site(site, registry, prev=None, *, today=None, allow_regression=False,
         else:
             errors.append(r)
     return errors, warnings
+
+
+def _check_split(name, docs, split, files, digests, ctx):
+    """`<nombre>-root.json` + `<nombre>/<NNN>.json` (contrato §3), contra el DISCO: la raíz lista exactamente los trozos que hay, en orden, con su huella real y
+    su número de símbolos (todos llenos menos el último); recompuestos son IGUALES al fichero entero. Si este no se publica
+    (solo con c.MONOLITH_REQUIRED = False), tiene que ser porque no cabe, y el documento recompuesto cumple su esquema y pasa a ser `docs[nombre]`."""
+    rroot, fmt = c.split_root_path(name), name + "_format"
+    root = split.get(rroot)
+    if rroot not in files or root is None:
+        return                                                              # falta o ilegible: ya es error
+    keys = (fmt, "total", "shards")
+    fmt_v = lambda v, x: None if v == c.SPLIT_FORMAT and type(v) is int else "formato != %d" % c.SPLIT_FORMAT      # noqa: E731
+    bad = "no es un objeto" if not isinstance(root, dict) else obj({
+        fmt: fmt_v, "total": integer(0, c.SPLIT_ROWS * c.MAX_SPLIT_SHARDS),
+        "shards": seq(obj({"path": text(20), "n": integer(1, c.SPLIT_ROWS), "bytes": integer(1, 10**9), "sha256": text(64, _SHA_RE)}),
+                      c.MAX_SPLIT_SHARDS)})({k: root[k] for k in keys if k in root}, ctx)
+    if bad:
+        ctx.err("%s: %s" % (rroot, bad))
+        return
+    want = [c.split_shard_path(name, i) for i in range(len(root["shards"]))]
+    disk = sorted(r for r, v in files.items() if v[0] == name + "_shard")
+    if [s["path"] for s in root["shards"]] != want or disk != want:
+        ctx.err("%s: los trozos listados no son los que hay en %s/" % (rroot, name))
+        return
+    parts = []
+    shard_spec = obj({"schema": SCHEMA_V, fmt: fmt_v, "shard": integer(0, c.MAX_SPLIT_SHARDS - 1), "symbols": lambda v, x: None})
+    for i, s in enumerate(root["shards"]):
+        doc = split.get(s["path"])
+        if doc is None:
+            return                                                          # ilegible: ya es error
+        bad = shard_spec(doc, ctx)
+        if bad:
+            ctx.err("%s: %s" % (s["path"], bad))
+            return
+        if digests[s["path"]] != {"bytes": s["bytes"], "sha256": s["sha256"]}:
+            ctx.err("%s: la huella de %s no coincide con el trozo publicado" % (rroot, s["path"]))
+        n = len(doc["symbols"]) if isinstance(doc["symbols"], (list, dict)) else -1
+        if n != s["n"] or (i < len(root["shards"]) - 1 and n != c.SPLIT_ROWS):
+            ctx.err("%s: %s no lleva los símbolos que dice la raíz" % (rroot, s["path"]))
+        parts.append(doc)
+    whole = c.join_split(name, root, parts)
+    if whole is None:
+        ctx.err("%s y sus trozos: no encajan (número de símbolos, repetidos u orden)" % rroot)
+    elif name + ".json" in files:                                          # el entero ya pasa (o no) su esquema: basta con que sean iguales
+        if docs.get(name) != whole:
+            ctx.err("%s.json y sus trozos no dicen lo mismo" % name)
+    elif not c.MONOLITH_REQUIRED:
+        bad = SPECS[name](whole, ctx)
+        if bad:
+            ctx.err("%s y sus trozos: %s" % (rroot, bad))
+            return
+        if len(c.dumps(whole)) <= c.MAX_BYTES[name]:
+            ctx.err("falta %s.json, que cabe en su tope: solo se puede omitir si no cabe" % name)
+        docs[name] = whole
 
 
 def _check_index(idx, ctx):

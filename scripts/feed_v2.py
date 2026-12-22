@@ -23,6 +23,7 @@ alternative.me, CoinGecko, RSS):
   * Además: cripto (CoinGecko, hasta 250 por lote), macro (FX, tipos, IPC, VIX, Fear & Greed, calendario), noticias y salud del run.
 
 Salida (todo bajo --out): index.json, s/<SYM>/{latest.json,d/<AAAA>.json,i.json}, crypto/latest.json, macro.json, news.json, health.json,
+index-root.json + index/<NNN>.json y health-root.json + health/<NNN>.json (los mismos datos que index.json y health.json, por trozos; aditivo),
 crypto/h/<id>.json + crypto/altcoin_season.json (IMPL2: historial cripto propio y altcoin season en sombra, ver crypto_history.py),
 manifest.json (formato 1: ruta -> bytes + sha256 de todo lo anterior) y, aditivo desde MANIFEST_ESCALA, manifest-root.json + s/<SYM>/manifest.json
 (formato 2: el mismo contenido partido por símbolo). El workflow lo valida con `sanity_check_v2.py` y lo publica con deploy-pages.
@@ -363,8 +364,34 @@ class Run:
 
     def _load_prev_state(self):
         h = self.read_prev("health.json")
+        if not isinstance(h, dict):                                            # sin health.json (ya no cabía): el mismo documento, por trozos
+            h = self.read_prev_split("health")
         st = h.get("symbols") if isinstance(h, dict) else None
         return st if isinstance(st, dict) else {}
+
+    def read_prev_split(self, name):
+        """`<nombre>.json` del sitio anterior recompuesto de su raíz y sus trozos (site_download ya verificó cada fichero), o None."""
+        root = self.read_prev(c.split_root_path(name))
+        n = len(root["shards"]) if isinstance(root, dict) and isinstance(root.get("shards"), list) else 0
+        return c.join_split(name, root, [self.read_prev(c.split_shard_path(name, i)) for i in range(n)]) if n <= c.MAX_SPLIT_SHARDS else None
+
+    def emit_split(self, name, doc):
+        """Publica `doc` entero (`<nombre>.json`, como siempre) y, aditivo, por trozos. Los trozos no llevan `generated_at`: si sus filas no cambian, son
+        idénticos byte a byte y su huella en la raíz también. El entero solo se omite si no cabe en su tope Y c.MONOLITH_REQUIRED es False."""
+        if c.MONOLITH_REQUIRED or len(c.dumps(doc)) <= c.MAX_BYTES[name]:
+            self.emit(name + ".json", doc)
+        else:
+            log("  ~ %s.json no cabe en su tope (%d bytes): solo se publica por trozos" % (name, c.MAX_BYTES[name]))
+        fmt = name + "_format"
+        rows = doc["symbols"] if isinstance(doc["symbols"], list) else list(doc["symbols"].items())
+        shards = []
+        for i, k in enumerate(range(0, len(rows), c.SPLIT_ROWS)):
+            part, rel = rows[k:k + c.SPLIT_ROWS], c.split_shard_path(name, i)
+            self.emit(rel, {"schema": c.SCHEMA, fmt: c.SPLIT_FORMAT, "shard": i, "symbols": part if isinstance(doc["symbols"], list) else dict(part)})
+            shards.append(dict({"path": rel, "n": len(part)}, **self._digest(rel)))
+        root = {"schema": c.SCHEMA, fmt: c.SPLIT_FORMAT}
+        root.update({k: v for k, v in doc.items() if k not in ("schema", "symbols")})
+        self.emit(c.split_root_path(name), dict(root, total=len(rows), shards=shards))
 
     def prev_year_files(self, sym):
         d = self.prev_path("s/%s/d" % sym)
@@ -954,7 +981,7 @@ class Run:
         lists = c.index_lists(self.lists)              # solo listas completas, con fuente https y fecha (las valida el registro); sin listas, sin clave
         if lists:
             doc["lists"] = lists
-        self.emit("index.json", doc)
+        self.emit_split("index", doc)
 
     def build_health(self, duration, http):
         cap = lambda l: sorted(set(l))[:40]                                  # noqa: E731
@@ -982,7 +1009,7 @@ class Run:
             doc["run"]["yahoo_http"] = yh
         if self.crypto_history is not None:                                    # IMPL2: aditivo, clave nueva al final
             doc["crypto_history"] = self.crypto_history
-        self.emit("health.json", doc)
+        self.emit_split("health", doc)
 
     def _digest(self, rel):
         with open(os.path.join(self.out, *rel.split("/")), "rb") as f:
