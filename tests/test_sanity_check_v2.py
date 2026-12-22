@@ -8,6 +8,7 @@ from datetime import date, timedelta
 
 import pytest
 
+import feed_v2 as f2
 import feed_v2_common as c
 import sanity_check_v2 as sc
 from v2_world import NOW, REG, gen, mk
@@ -64,7 +65,17 @@ def save(base, rel, doc, repack=True):
     with open(p, "w", encoding="utf-8") as f:
         f.write(c.dumps(doc))
     if repack:
+        if rel in ("index.json", "health.json"):
+            resplit(base, rel[:-5], doc)
         pack(base)
+
+
+def resplit(base, name, doc):
+    """Rehace la raíz y los trozos de index/health a partir del documento entero (quien manipula uno puede manipular el otro)."""
+    import types
+    out = types.SimpleNamespace(emit=lambda rel, obj: c.write_json(path(base, rel), obj) if rel != name + ".json" else None)
+    out._digest = lambda rel: {"bytes": os.path.getsize(path(base, rel)), "sha256": hashlib.sha256(open(path(base, rel), "rb").read()).hexdigest()}
+    f2.Run.emit_split(out, name, doc)
 
 
 def pack(base):

@@ -342,7 +342,7 @@ def test_nada_mas_de_lo_publicado_cambia_con_el_historial(world, tmp_path, monke
     fa, fb = files(a), files(b)
     assert fa - fb == {r for r in fa if r.startswith("crypto/h/")} | new_only and fb - fa == set()
     for rel in sorted(fb):
-        if rel in ("health.json", "manifest.json", "manifest-root.json"):
+        if rel in ("health.json", "health-root.json", "manifest.json", "manifest-root.json"):   # REQUISITO CAMBIADO: health-root.json = health.json sin `symbols`
             continue
         assert open(os.path.join(a, "v2", rel), "rb").read() == open(os.path.join(b, "v2", rel), "rb").read(), rel
     ha, hb = jl(a, "health.json"), jl(b, "health.json")
@@ -350,7 +350,7 @@ def test_nada_mas_de_lo_publicado_cambia_con_el_historial(world, tmp_path, monke
     ha["run"].pop("duration_s"), hb["run"].pop("duration_s")
     assert ha == hb
     ma, mb = jl(a, "manifest.json"), jl(b, "manifest.json")
-    assert {k: v for k, v in ma["files"].items() if k in mb["files"] and k != "health.json"} == {k: v for k, v in mb["files"].items() if k != "health.json"}
+    assert {k: v for k, v in ma["files"].items() if k in mb["files"] and not k.startswith("health")} == {k: v for k, v in mb["files"].items() if not k.startswith("health")}
     ra, rb = jl(a, "manifest-root.json"), jl(b, "manifest-root.json")
     assert list(ra.pop("groups")) == [c.CRYPTO_HIST_GROUP] and "groups" not in rb
     assert ra["symbols"] == rb["symbols"]

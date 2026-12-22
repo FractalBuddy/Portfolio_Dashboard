@@ -75,6 +75,10 @@ def examples(world, tmp_path, monkeypatch):
     latest["sparkline"] = latest["sparkline"][-5:]          # (el real lleva 30; el último es siempre `price`)
     return {
         "index": cut(jl(site, "index.json"), 3, ("symbols",)),
+        "index_root": jl(site, "index-root.json"),
+        "index_shard": cut(jl(site, "index/000.json"), 2, ("symbols",)),
+        "health_root": jl(site, "health-root.json"),
+        "health_shard": cut(jl(site, "health/000.json"), 2, ("symbols",)),
         "latest": latest,
         "daily": cut(jl(site, "s/SWDA.L/d/2026.json"), 3, ("d", "o", "h", "l", "c", "v")),
         "intraday": cut(jl(site, "s/AAPL/i.json"), 3, ("t", "c")),
