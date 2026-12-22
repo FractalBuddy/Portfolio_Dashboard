@@ -1,4 +1,4 @@
-"""Mundo falso para la tabla de valoración (D-01/D-01b) con el código REAL de yfinance 1.7.0.
+"""Mundo falso para la tabla de valoración (D-01/D-01b) con el código REAL de yfinance 1.8.0.
 
 A diferencia del `_FakeTicker` de test_fetch_market_data.py (que lanza excepciones que yfinance nunca deja salir), aquí se usan el
 `Ticker`, el `Quote` y la caché `lru_cache` de `YfData.cache_get` de verdad; solo se sustituye `YfData.get` (la petición HTTP) por un

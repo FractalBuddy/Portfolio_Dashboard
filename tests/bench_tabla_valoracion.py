@@ -1,4 +1,4 @@
-"""Banco (sin red) de la tabla de valoración con el código REAL de yfinance 1.7.0: cuenta peticiones reales a la tabla, 429 contados por
+"""Banco (sin red) de la tabla de valoración con el código REAL de yfinance 1.8.0: cuenta peticiones reales a la tabla, 429 contados por
 el feed, tiempo de espera añadido y lo que sale por stderr, para cada escenario de respuesta de Yahoo. Sirve para comparar antes y
 después del reintento (D-01b): `python tests/bench_tabla_valoracion.py`.
 

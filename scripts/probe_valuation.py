@@ -9,7 +9,7 @@ La lanza a mano el workflow `valuation-probe.yml` (se puede lanzar desde una ram
 Contexto: el run real del feed ve con valor en la tabla de valoración (`fundamentals-timeseries`, tipos `trailing*`) solo EV/EBITDA y
 EV/Revenue, mientras la web de Yahoo muestra las 9 medidas. Por cada símbolo imprime, compacto:
 
-  1. la petición EXACTA de yfinance 1.7.0 para la tabla (`trailing*`, period1 = 31-12-2016): por cada tipo, nº de puntos, última fecha
+  1. la petición EXACTA de yfinance 1.8.0 para la tabla (`trailing*`, period1 = 31-12-2016): por cada tipo, nº de puntos, última fecha
      y último valor, o si Yahoo no devolvió el tipo / lo devolvió vacío;
   2. la misma petición con variantes (parámetros de la web, `period1` reciente, prefijos `quarterly`/`annual`, sin prefijo, un solo tipo);
   3. los campos de `Ticker.info` que importan (valor o «ausente») y, por separado, los módulos crudos de quoteSummary
@@ -39,7 +39,7 @@ SYMBOL_PAUSE = 4.0         # entre símbolos
 TOLERANCE_PCT = 3.0
 _SYMBOL_RE = re.compile(r"[A-Z0-9][A-Z0-9.\-^=]{0,14}")
 
-# Claves de la API de series (mismas que yfinance 1.7.0, scrapers/quote.py `_VALUATION_MEASURE_LABELS`, en su orden) -> clave corta.
+# Claves de la API de series (mismas que yfinance 1.8.0, scrapers/quote.py `_VALUATION_MEASURE_LABELS`, en su orden) -> clave corta.
 TS_KEYS = (("MarketCap", "market_cap"), ("EnterpriseValue", "enterprise_value"), ("PeRatio", "pe_trailing"),
            ("ForwardPeRatio", "pe_forward"), ("PegRatio", "peg"), ("PsRatio", "ps"), ("PbRatio", "pb"),
            ("EnterprisesValueRevenueRatio", "ev_revenue"), ("EnterprisesValueEBITDARatio", "ev_ebitda"))
@@ -141,7 +141,7 @@ def compare_line(key, got, ref, tol=TOLERANCE_PCT):
 
 
 def ts_variants(symbol, now):
-    """Peticiones a la API de series: [(nombre, tipos pedidos, params)]. La primera es la EXACTA de yfinance 1.7.0 (`freq="trailing"`):
+    """Peticiones a la API de series: [(nombre, tipos pedidos, params)]. La primera es la EXACTA de yfinance 1.8.0 (`freq="trailing"`):
     period1 = 31-12-2016 a medianoche LOCAL (yfinance usa datetime(2016, 12, 31).timestamp()), period2 = hoy UTC redondeado arriba."""
     p1_yf = int(time.mktime((2016, 12, 31, 0, 0, 0, 0, 0, -1)))   # == int(datetime(2016, 12, 31).timestamp()), hora local
     day = now.astimezone(timezone.utc)
