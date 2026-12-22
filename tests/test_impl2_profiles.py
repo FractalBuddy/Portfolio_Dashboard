@@ -25,7 +25,7 @@ INFO = {"quoteType": "EQUITY", "currency": "USD", "financialCurrency": "USD", "c
         "fullTimeEmployees": 160000, "profitMargins": 0.25, "operatingMargins": 0.30, "beta": 1.2, "heldPercentInsiders": 0.02,
         "heldPercentInstitutions": 0.62, "ebitda": 1.3e11, "totalCash": 6.0e10, "totalDebt": 1.0e11, "freeCashflow": 1.0e11,
         "targetMeanPrice": 230.0, "targetHighPrice": 300.0, "targetLowPrice": 180.0, "targetMedianPrice": 235.0, "numberOfAnalystOpinions": 40,
-        "recommendationMean": 2.0, "recommendationKey": "buy", "dividendRate": 1.04, "fiveYearAvgDividendYield": 0.6, "shortPercentOfFloat": 0.008,
+        "recommendationMean": 2.0, "recommendationKey": "buy", "regularMarketPrice": 200.0, "dividendYield": 0.52, "dividendRate": 1.04, "fiveYearAvgDividendYield": 0.6, "shortPercentOfFloat": 0.008,
         "sharesShort": 120000000, "floatShares": 14800000000, "sharesOutstanding": 14900000000, "bookValue": 4.4, "payoutRatio": 0.15,
         "52WeekChange": 0.12, "fiftyTwoWeekHigh": 240.0, "fiftyTwoWeekLow": 160.0, "trailingEps": 6.5, "forwardEps": 7.4,
         "earningsTimestamp": 1795000000, "earningsTimestampStart": 1795000000, "earningsTimestampEnd": 1795400000, "exDividendDate": 1786000000,
@@ -40,7 +40,7 @@ EXPECTED = {
               "fiftyTwoWeekLow": 160.0, "currency": "USD"},
     "per_share": {"trailingEps": 6.5, "forwardEps": 7.4, "bookValue": 4.4, "dividend_rate": 1.04, "currency": "USD"},
     "financials": {"ebitda": 130000000000, "total_cash": 60000000000, "total_debt": 100000000000, "free_cashflow": 100000000000, "currency": "USD"},
-    "stats": {"heldPercentInstitutions": 0.62, "shortPercentOfFloat": 0.008, "payoutRatio": 0.15, "52WeekChange": 0.12, "sharesShort": 120000000,
+    "stats": {"heldPercentInstitutions": 0.62, "shortPercentOfFloat": 0.008, "payoutRatio": 0.15, "52WeekChange": 0.12, "dividend_yield": 0.52, "sharesShort": 120000000,
               "floatShares": 14800000000, "sharesOutstanding": 14900000000, "recommendationKey": "buy"},
     "calendar": {"earningsTimestamp": 1795000000, "earningsTimestampStart": 1795000000, "earningsTimestampEnd": 1795400000,
                  "exDividendDate": 1786000000, "dividendDate": 1787000000}}
@@ -71,9 +71,10 @@ def test_todos_los_campos_tal_cual():
 
 
 def test_ningun_relleno_ni_derivado_dividend_yield_nunca():
-    """parse_stock_profile pone dividend_yield = 0.0 a las que no pagan y lo deriva de tasa/precio a las que sí: en p.json no aparece nunca."""
-    payer = doc_for(INFO)
-    nonpayer = doc_for({k: v for k, v in INFO.items() if k not in ("dividendRate", "fiveYearAvgDividendYield", "payoutRatio", "exDividendDate",
+    """parse_stock_profile pone dividend_yield = 0.0 a las que no pagan y lo deriva de tasa/precio a las que sí: ese no aparece nunca en p.json.
+    REQUISITO CAMBIADO (FIXES_DIVIDEND_YIELD): el `dividendYield` de Yahoo tal cual sí sale, en `stats`; aquí se quita de `info` para ver que no se rellena."""
+    payer = doc_for({k: v for k, v in INFO.items() if k != "dividendYield"})
+    nonpayer = doc_for({k: v for k, v in INFO.items() if k not in ("dividendYield", "dividendRate", "fiveYearAvgDividendYield", "payoutRatio", "exDividendDate",
                                                                        "dividendDate")})
     assert fm.parse_stock_profile({k: v for k, v in INFO.items() if not k.startswith(("dividend", "five"))}).get("dividend_yield") == 0.0
     for d in (payer, nonpayer):
@@ -115,7 +116,7 @@ def test_incoherentes_no_aparecen():
                 heldPercentInstitutions=5.0, recommendationKey="none", dividendDate=2_000_000_000, sharesShort=-5, payoutRatio=float("nan"))
     doc = doc_for(info)
     assert "price" not in doc                                              # objetivos incoherentes entre sí y 52 semanas al revés: nada
-    assert set(doc["stats"]) == {"shortPercentOfFloat", "52WeekChange", "sharesOutstanding"}
+    assert set(doc["stats"]) == {"shortPercentOfFloat", "52WeekChange", "dividend_yield", "sharesOutstanding"}
     assert set(doc["calendar"]) == {"earningsTimestamp", "exDividendDate"}
     assert problems(doc) == []
     doc = doc_for(dict(INFO, targetHighPrice=2000.0))                       # fuera de la banda 0,2-5x del precio: solo ese

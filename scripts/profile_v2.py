@@ -7,12 +7,13 @@ EV = razón x EBITDA, ni conversiones de divisa, ni 52 semanas sacadas de las ba
 Documento:
     {"schema": 2, "s", "as_of": "AAAA-MM-DD", "quote_type"?, "source": "info"|"table",
      "profile"?:   lo que publica fm.fetch_stock_profile (parse_stock_profile + valoración), sin divisa, con sus nombres y convenciones de v1
-                   (márgenes, crecimientos, ROE e insiders en %; múltiplos tal cual); SIN `dividend_yield` (ver DROPPED_PROFILE_KEYS),
+                   (márgenes, crecimientos, ROE e insiders en %; múltiplos tal cual); SIN el `dividend_yield` de v1 (ver DROPPED_PROFILE_KEYS),
      "valuation"?: {"currency", "market_cap", "enterprise_value"?}                       capitalización y EV, en la divisa de cotización,
      "price"?:     {"currency", "target_mean"?, "targetHighPrice"?, ..., "fiftyTwoWeekHigh"?, "fiftyTwoWeekLow"?}   por acción, divisa de cotización,
      "per_share"?: {"currency", "trailingEps"?, "forwardEps"?, "bookValue"?, "dividend_rate"?}   solo si cotización y estados van en la MISMA divisa,
      "financials"?: {"currency", "ebitda"?, "total_cash"?, "total_debt"?, "free_cashflow"?}       divisa de los estados financieros (financialCurrency),
      "stats"?:     {"heldPercentInstitutions"?, "shortPercentOfFloat"?, "payoutRatio"?, "52WeekChange"? (fracciones de Yahoo, tal cual),
+                    "dividend_yield"? (`dividendYield` de Yahoo tal cual, en %: 0.52 = 0,52 %; ver yahoo_dividend_yield),
                     "sharesShort"?, "floatShares"?, "sharesOutstanding"?, "recommendationKey"?},
      "calendar"?:  {"earningsTimestamp"?, "earningsTimestampStart"?, "earningsTimestampEnd"?, "exDividendDate"?, "dividendDate"?}  (epoch s, UTC)}
 Un bloque con importes sale solo con su divisa conocida (3 letras, tal cual: «GBp» no es «GBP»); sin divisa, el bloque no aparece.
@@ -42,12 +43,14 @@ PROFILE_KEYS = ("sector", "industry", "employees", "pe_trailing", "pe_forward", 
                 "recommendation_mean", "dividend_5y_avg")
 VALUATION_KEYS = ("market_cap", "enterprise_value")
 FINANCIAL_KEYS = ("ebitda", "total_cash", "total_debt", "free_cashflow")
-# `dividend_yield` NO se publica en p.json: parse_stock_profile lo deriva (tasa / precio) o lo rellena con 0.0 en las que no pagan, y la regla del
-# dueño prohíbe ambas cosas. `cap_currency` y `financial_currency` van como `currency` de su bloque. (Pregunta abierta en el informe.)
+# El `dividend_yield` de parse_stock_profile NO se publica en p.json: v1 lo deriva (tasa / precio) o lo rellena con 0.0 en las que no pagan, y la regla
+# del dueño prohíbe ambas cosas. El que sale en `stats` es el `dividendYield` de Yahoo tal cual (yahoo_dividend_yield). `cap_currency` y
+# `financial_currency` van como `currency` de su bloque.
 DROPPED_PROFILE_KEYS = ("dividend_yield", "cap_currency", "financial_currency")
 
 STATS_FRACTIONS = {"heldPercentInstitutions": (0.0, 2.0), "shortPercentOfFloat": (0.0, 2.0), "payoutRatio": (0.0, 100.0),
                    "52WeekChange": (-1.0, 1000.0)}
+DIVIDEND_YIELD_RANGE = (0.0, 100.0)   # % (no fracción)
 STATS_COUNTS = ("sharesShort", "floatShares", "sharesOutstanding")
 RECOMMENDATION_KEYS = ("strong_buy", "buy", "hold", "underperform", "sell")
 TARGET_KEYS = ("targetHighPrice", "targetLowPrice", "targetMedianPrice")
@@ -80,6 +83,24 @@ def _price(info):
         if v is not None and v > 0:
             return v
     return None
+
+
+def yahoo_dividend_yield(info, same_currency):
+    """`dividendYield` de Yahoo TAL CUAL, en % (0.52 = 0,52 %), o None (el campo no aparece). Nunca se calcula, escala, redondea ni rellena.
+    Yahoo usa el MISMO nombre con dos escalas: /v7/quote lo da en % y summaryDetail (quoteSummary) en fracción (0.0052); yfinance los junta y manda
+    /v7/quote si respondió. Por eso solo se acepta si:
+      * /v7/quote respondió (`regularMarketPrice`: ningún módulo de quoteSummary que pide yfinance lo trae), y
+      * con cotización y estados en la misma divisa, no se aleja más de 20 veces de dividendRate / precio (se usa solo para detectar la escala
+        equivocada, x100; nunca se publica). Con dos divisas (ADR, GBp) la tasa y el precio no son comparables y no se contrasta."""
+    v = _num(info.get("dividendYield"))
+    if v is None or not DIVIDEND_YIELD_RANGE[0] <= v <= DIVIDEND_YIELD_RANGE[1] or _num(info.get("regularMarketPrice")) is None:
+        return None
+    rate, px = _num(info.get("dividendRate")), _price(info)
+    if same_currency and rate is not None and rate > 0 and px is not None:
+        ref = rate / px * 100
+        if not ref / 20 < v < ref * 20:
+            return None
+    return v
 
 
 def _drop_orphan_52w(doc):
@@ -180,6 +201,9 @@ def build_doc(sym, prof, info, today, registry_currency=None):
         v = _num(info.get(k))
         if v is not None and lo <= v <= hi:
             block[k] = round(v, 6)
+    dy = yahoo_dividend_yield(info, bool(quote_cur and quote_cur == fin_cur))
+    if dy is not None:
+        block["dividend_yield"] = dy
     for k in STATS_COUNTS:
         v = info.get(k)
         if type(v) is int and 0 < v < COUNT_MAX:
