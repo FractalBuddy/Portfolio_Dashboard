@@ -120,15 +120,30 @@ def test_texto_de_yahoo_saneado_para_markdown_y_json():
 
 # ------------------------------------------------------------------ selección y CLI
 TOP50_ACTIVADAS = {"SPCX", "2222.SR", "000660.KS", "1398.HK", "601288.SS", "601988.SS", "PM"}
+# REQUISITO CAMBIADO (F6, auditorias/FIXES_F6_TOP50.md): antes solo {"ENPH", "ORSTED.CO"}; F6 añade 8 filas `dormant` del top 50 (pendientes de sonda).
+F5_DORMANT = {"ENPH", "ORSTED.CO"} | {"GOOG", "ANT", "601939.SS", "RO.SW", "TCEHY", "688825.SS", "NVS", "AZN"}
 
 
-def test_seleccion_por_defecto_son_las_dormant_y_symbols_debe_estar_en_el_registro(capsys):
+def test_seleccion_por_defecto_son_las_dormant_y_symbols_debe_estar_en_el_registro(capsys, tmp_path):
     # REQUISITO CAMBIADO (activar top 50, auditorias/FIXES_ACTIVAR_TOP50.md): las 7 filas pasaron la sonda el 2026-11-20 y están `active`, así que el
     # registro real ya no tiene ninguna `dormant`. La selección por defecto se sigue comprobando igual de estricta sobre el registro real con esas 7
     # devueltas a `dormant` (el estado que tenían cuando se sondearon), y además: con el registro real tal cual no queda nada que probar.
-    real = c.load_registry(ROOT / "registry.json")
+    # REQUISITO CAMBIADO otra vez (F5, auditorias/FIXES_F5_LISTAS_Y_SIMBOLOS.md): el registro real vuelve a tener filas `dormant` (ENPH, ORSTED.CO, pendientes de
+    # sonda). Antes: `sp.select(real) == []`. «Nada que probar» se comprueba ahora con esas filas activadas en un registro temporal.
+    # REQUISITO CAMBIADO (activación F6, auditorias/FIXES_ACTIVAR_F6.md): las 10 de F5/F6 dieron OK el 29-11 y están `active`; ROG.SW pasa
+    # a `dormant` (retirada). Antes: `select(real) == F5_DORMANT`. Ahora: con el real tal cual, solo ROG.SW; con el estado en que se sondearon (las 10
+    # `dormant`, ROG.SW `active`), exactamente F5_DORMANT, igual de estricto. «Nada que probar» sigue con todo activado.
+    # REQUISITO CAMBIADO (tramo 1, auditorias/FIXES_TRAMO1.md): +99 filas `dormant` anotadas con «tramo1-mcap@2026-12-04». Se comprueba sin ellas
+    # (antes, el registro entero); con ellas, la selección exacta (ROG.SW + las 99) la fija tests/test_tramo1.py.
+    real = [e for e in c.load_registry(ROOT / "registry.json") if "tramo1-mcap@2026-12-04" not in (e.get("lists") or {})]
+    assert [e["symbol"] for e in sp.select(real)] == ["ROG.SW"]
+    sondeado = [dict(e, status="dormant") if e["symbol"] in F5_DORMANT else dict(e, status="active") if e["symbol"] == "ROG.SW" else e for e in real]
+    assert {e["symbol"] for e in sp.select(sondeado)} == F5_DORMANT
+    real = [dict(e, status="active") if e["symbol"] in F5_DORMANT | {"ROG.SW"} else e for e in real]
+    tmp = tmp_path / "r.json"
+    tmp.write_text(json.dumps({"schema": 1, "symbols": real}), encoding="utf-8")
     assert sp.select(real) == []
-    assert sp.main(["--registry", str(ROOT / "registry.json")], fetcher=FakeYahoo({})) == 0                # sin peticiones: el fake no tiene nada
+    assert sp.main(["--registry", str(tmp)], fetcher=FakeYahoo({})) == 0                # sin peticiones: el fake no tiene nada
     assert "nada que probar" in capsys.readouterr().out
     reg = [dict(e, status="dormant") if e["symbol"] in TOP50_ACTIVADAS else e for e in real]
     dormant = sp.select(reg)

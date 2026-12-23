@@ -648,7 +648,9 @@ def test_v2_estructura_permisos_minimos_y_dependencias():
     wf = load(V2)
     jobs = wf["jobs"]
     # REQUISITO CAMBIADO (AU01-F1, pieza 1): nuevo job `gate` (puerta de frescura, sin permisos) antes de fetch, y el heartbeat también depende de él.
-    assert set(jobs) == {"gate", "fetch", "publish", "verify", "heartbeat"}  # `personal` vive en personal-nav.yml
+    # REQUISITO CAMBIADO (ESCALA_V2, bloque 1): nuevo job `cache-site` (guarda el sitio desplegado en la caché de Actions; sin permisos, tras publish).
+    assert set(jobs) == {"gate", "fetch", "publish", "verify", "heartbeat", "cache-site"}  # `personal` vive en personal-nav.yml
+    assert jobs["cache-site"]["permissions"] == {} and jobs["cache-site"]["needs"] == "publish"
     assert wf["permissions"] == {}                                                       # nada por defecto
     assert jobs["gate"]["permissions"] == {} and "needs" not in jobs["gate"]
     assert jobs["fetch"]["permissions"] == {"contents": "read"} and jobs["fetch"]["needs"] == "gate"

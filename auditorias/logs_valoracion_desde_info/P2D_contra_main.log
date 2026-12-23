@@ -1,0 +1,11 @@
+  ! profile attempt 1 failed for SYN: RuntimeError: info caído
+  ! profile attempt 2 failed for SYN: RuntimeError: info caído
+PASSED tests/test_valoracion_desde_info.py::test_P2D_info_solo_con_capitalizacion_sigue_la_via_de_la_tabla[ok_200]
+PASSED tests/test_valoracion_desde_info.py::test_P2D_info_solo_con_capitalizacion_sigue_la_via_de_la_tabla[sin_cap_9_series_200]
+PASSED tests/test_valoracion_desde_info.py::test_P2D_info_solo_con_capitalizacion_sigue_la_via_de_la_tabla[sin_cap_ev_absurdo_200]
+PASSED tests/test_valoracion_desde_info.py::test_P2D_info_solo_con_capitalizacion_sigue_la_via_de_la_tabla[sin_cap_ps_pb_200]
+PASSED tests/test_valoracion_desde_info.py::test_P2D_info_solo_con_capitalizacion_sigue_la_via_de_la_tabla[vacio_200]
+PASSED tests/test_valoracion_desde_info.py::test_P2D_info_solo_con_capitalizacion_sigue_la_via_de_la_tabla[timeout]
+PASSED tests/test_valoracion_desde_info.py::test_P2D_info_vacio_no_hay_perfil_como_hoy
+PASSED tests/test_valoracion_desde_info.py::test_P2D_info_que_lanza_no_hay_perfil_como_hoy
+8 passed, 51 deselected in 0.50s

@@ -1,0 +1,16 @@
+$ python -m pytest -q -p no:cacheprovider tests/test_tabla_sin_marketcap.py   # código de main
+                           fetch=lambda s: {"market_cap": 7, "_valuation": True, "_valuation_measures": ("market_cap", "pe_trailing")} if s == "A" else {})
+        out = capsys.readouterr().out
+        res = [ln for ln in out.splitlines() if ln.strip().startswith("tabla, medidas con valor")]
+>       assert res and "Market Cap 1/2" in res[0] and "P/E 1/2" in res[0] and "EV 0/2" in res[0]
+E       assert ([])
+
+tests/test_tabla_sin_marketcap.py:114: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_tabla_sin_marketcap.py::test_P1_presencia_por_medida_es_pura_y_solo_mira_current
+FAILED tests/test_tabla_sin_marketcap.py::test_P1_linea_de_medidas_una_vez_por_run_con_el_simbolo_del_diagnostico
+FAILED tests/test_tabla_sin_marketcap.py::test_P1_linea_de_medidas_si_la_tabla_lanza
+FAILED tests/test_tabla_sin_marketcap.py::test_P1_diagnostico_de_medidas_no_hace_peticiones
+FAILED tests/test_tabla_sin_marketcap.py::test_P1_resumen_de_run_por_medida
+FAILED tests/test_tabla_sin_marketcap.py::test_P1_resumen_cuenta_solo_perfiles_frescos
+6 failed in 0.51s

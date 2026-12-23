@@ -1,0 +1,48 @@
+name: Valuation probe (sonda de valoración P/E, EV, capitalización; no publica)
+
+# DIAGNÓSTICO MANUAL: ¿por qué la tabla de valoración de Yahoo (fundamentals-timeseries, tipos trailing*) llega casi vacía al feed y de
+# dónde podrían salir P/E, P/E anticipado y EV? Ver scripts/probe_valuation.py y auditorias/FIXES_PROBE_VALORACION.md.
+# Solo workflow_dispatch (nunca se programa). NO PUBLICA NADA: sin despliegue, sin commits, sin Supabase, SIN SECRETOS; solo lectura del repo.
+# A propósito SIN la condición de refs/heads/main: se lanza desde la rama de la sonda, sin fusionarla (no toca nada que publique el feed).
+# Salida: solo el log del paso (datos públicos de Yahoo). ~15 peticiones por símbolo, >= 1,5 s entre ellas; ante un 429 para limpio.
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: 'Símbolos separados por comas (máx. 10). Vacío = AAPL,MSFT,NVDA,ASML,SAN.MC.'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: valuation-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          cache: pip
+
+      - name: Install dependencies (hash-pinned)
+        run: pip install --require-hashes --no-deps -r requirements.txt
+
+      # El input llega por variable de entorno (nunca interpolado en el script) y el script lo valida.
+      - name: Run valuation probe
+        env:
+          SYMBOLS: ${{ inputs.symbols }}
+        run: python scripts/probe_valuation.py --symbols "$SYMBOLS"

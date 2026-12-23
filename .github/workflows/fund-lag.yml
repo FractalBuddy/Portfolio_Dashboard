@@ -5,7 +5,7 @@ name: Fund lag (retraso de los fondos 0P en Yahoo)
 # y ejecución (scripts/fund_lag.py documenta la regla de días hábiles). Pausa >= 1 s entre peticiones, tope de 30 peticiones y parada limpia (sin reintentos) ante un 429.
 #
 # AUTOLÍMITE: si la primera línea del registro (lag/fund_lag.jsonl en la rama `probe-data`) tiene más de 7 días, la ejecución sale en verde sin medir ni escribir nada.
-# No hay que desactivar el workflow a mano.
+# No hacía falta desactivarlo a mano para no medir, pero seguía gastando runs: ver DESACTIVADO más abajo.
 #
 # DOS JOBS:
 #   measure  (contents: read)   instala yfinance (con hashes) y mide. No escribe en ningún sitio. Deja las líneas nuevas en un artefacto.
@@ -14,9 +14,16 @@ name: Fund lag (retraso de los fondos 0P en Yahoo)
 #                               (los datos siguen en el artefacto 14 días) y la medición, que es otro job, no se ve afectada.
 # Sin secretos: el único token es el efímero del propio job. Solo corre sobre refs/heads/main (el cron siempre corre en la rama por defecto; un workflow_dispatch desde
 # otra rama no ejecuta nada).
+#
+# DESACTIVADO (D-06, revisión de diciembre de 2026): el experimento terminó el 2026-11-25 (la rama `probe-data` tiene 160 líneas, de
+# 2026-11-18 a 2026-11-25; desde entonces el autolímite sale en verde sin medir), pero el cron seguía lanzando 6 runs al día que instalaban
+# yfinance para nada. Se comenta solo el disparador `schedule`: el resto del workflow, sus tests y la rama `probe-data` quedan intactos.
+# REACTIVAR: si se quiere repetir la medición (p. ej. otra lista de tickers o tras un cambio de Yahoo), primero vaciar o renombrar el
+# registro de `probe-data` (si no, el autolímite de 7 días vuelve a salir sin medir) y después descomentar las dos líneas de `schedule`.
+# Para una medición puntual basta con «Run workflow» (workflow_dispatch) desde main.
 on:
-  schedule:
-    - cron: '17 6,9,12,15,18,21 * * *'
+#  schedule:
+#    - cron: '17 6,9,12,15,18,21 * * *'
   workflow_dispatch: {}
 
 permissions: {}

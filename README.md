@@ -70,8 +70,8 @@ Qué cambia respecto al feed actual (auditoría 08, BE-01..BE-09):
 | | Feed actual (`update-data.yml`) | Feed v2 (`publish-feed-v2.yml`) |
 |---|---|---|
 | Publicación | rama `data` (force-push) + jsDelivr | GitHub Pages con `actions/deploy-pages` (artefacto; **ningún commit a ninguna rama**) |
-| Forma | un `data.json` de ~10 MB | un fichero por símbolo: `index.json`, `s/<SYM>/latest.json`, `s/<SYM>/d/<AAAA>.json`, `s/<SYM>/i.json`, `crypto/latest.json`, `macro.json`, `news.json`, `health.json`, `manifest.json` (formato 1) y, aditivo, `manifest-root.json` + `s/<SYM>/manifest.json` (formato 2, por trozos; contrato §3) |
-| Contenido | llevaba `your_funds` y listas del dueño (ya no, desde el cierre del corte) | **genérico**: `registry.json` (242 símbolos públicos y neutros). Lo del dueño va a Supabase |
+| Forma | un `data.json` de ~10 MB | un fichero por símbolo: `index.json`, `s/<SYM>/latest.json`, `s/<SYM>/d/<AAAA>.json`, `s/<SYM>/i.json`, `crypto/latest.json`, `macro.json`, `news.json`, `health.json`, `manifest.json` (formato 1) y, aditivo, `manifest-root.json` + `s/<SYM>/manifest.json` (formato 2, por trozos; contrato §3); desde IMPL2, también aditivos, `s/<SYM>/p.json` (estadísticas de acciones), `crypto/h/<id>.json` + `crypto/h-manifest.json` (historial cripto propio) y `crypto/altcoin_season.json` (en sombra) |
+| Contenido | llevaba `your_funds` y listas del dueño (ya no, desde el cierre del corte) | **genérico**: `registry.json` (358 filas públicas y neutras: 357 activas —339 de Yahoo y 18 cripto— y `ROG.SW` en `dormant`; tras la activación del tramo 1 del 14-12-2026, ver `docs/AMPLIAR_UNIVERSO.md`). Lo del dueño va a Supabase |
 | Divisa | `price` sin divisa | `currency` + `unit` (+ `price_unit_divisor`) explícitos; `GBp` ≠ `GBP`; sin divisa/unidad verificada no se publica |
 | Histórico | `max` entero en cada run | **incremental**: ~1 mes por símbolo y run, fusionado por fecha; los años cerrados no se reescriben |
 | Símbolo muerto | 2 desaparecidos paran el run | no bloquea: `stale` hasta 30 días, `invalid`/`delisted`, reintento semanal |
@@ -105,7 +105,7 @@ cualquier sitio que los lleve: el arreglo está en el generador, que **descarta*
 y una línea `~ SÍMBOLO: n barras descartadas` en el log). Un símbolo que pierde más de 3 barras (o más del 1 %) se considera sospechoso y no se publica (`problems.suspect`, aviso en el
 resumen del run). Detalle en `docs/CONTRATO_FEED_V2.md` y `auditorias/FIXES_FEED_V2_NEG.md`.
 
-**Mediciones** (datos sintéticos del test `tests/test_feed_v2.py::test_medicion_...`, con el `registry.json` real: 224 símbolos de Yahoo, 49 hot / 153 warm / 22 cold;
+**Mediciones** (de noviembre, con el registro de entonces; las del registro de hoy están en `auditorias/FIXES_ACTIVAR_TRAMO1.md` § 3. Datos sintéticos del test `tests/test_feed_v2.py::test_medicion_...`, con el `registry.json` real: 224 símbolos de Yahoo, 49 hot / 153 warm / 22 cold;
 `V2_MEASURE=1 pytest -s tests/test_feed_v2.py -k medicion` las imprime):
 
 | Run | Llamadas a Yahoo | Tamaño total |
@@ -131,12 +131,17 @@ Además, en cada run: 1 llamada a CoinGecko (250 monedas), ~5 a FRED (con clave)
    `gh api repos/actions/upload-pages-artifact/git/ref/tags/v3.0.1 --jq .object.sha` (debe ser `56afc609…`) y `gh api repos/actions/deploy-pages/git/ref/tags/v4.0.5 --jq .object.sha`
    (`d6db9016…`). Si Dependabot propone versiones nuevas, mejor.
 6. **Actions → «Publish feed v2» → Run workflow.** El primer run es «primer run» (404 en `manifest.json`) y solo publica ~80 símbolos (cupo de altas); lánzalo 2-3 veces seguidas
-   (o espera al cron) hasta que `health.json.counts.published` iguale a los símbolos de Yahoo del registro (224). Revisa `health.json.problems.unit_mismatch` (`{símbolo: {registro, yahoo}}`) y `problems.failed` (`{símbolo: motivo}`): las divisas/unidades del `registry.json` se
+   (o espera al cron) hasta que `health.json.counts.published` iguale a los símbolos de Yahoo activos del registro (339 desde la activación del tramo 1; el alta de los 99 últimos tarda 2 runs por el cupo de 80 descargas largas). Revisa `health.json.problems.unit_mismatch` (`{símbolo: {registro, yahoo}}`) y `problems.failed` (`{símbolo: motivo}`): las divisas/unidades del `registry.json` se
    escribieron sin acceso a Yahoo; un símbolo cuya divisa real no coincide **no se publica** hasta que se corrige su entrada (`currency`/`unit`).
 7. Cuando esté a tu gusto: **variable de repo `FEED_V2_ENABLED = true`** para que el cron programado empiece a funcionar (también el de `personal-nav.yml`; hasta entonces el cron no hace nada y el lanzamiento manual sí).
 8. **Cuando el sitio esté completo** (`health.json.counts.published` iguala a los símbolos de Yahoo del registro y el cliente ya lee de él): **variable de repo `FEED_V2_INITIALIZED = true`**. A partir de ahí un 404 en
    `manifest.json` (Pages caído o reiniciado, repo recreado) **deja de tratarse como «primer run»** y pasa a ser un fallo que impide publicar (con el 404 transitorio el sitio entero se reiniciaría con ~80 de 224 símbolos). Sin la
    variable, o con otro valor, el comportamiento es el de siempre. Si algún día hay que empezar de cero a propósito (repo nuevo), borra la variable o ponla a `false` antes del primer run.
+9. *(Opcional, ESCALA_V2)* **Caché del sitio anterior: variable de repo `FEED_USE_CACHE`.** El job `cache-site` guarda en la caché de Actions el sitio que se acaba de desplegar (años cerrados por
+   contenido; el resto por run) y el `fetch` siguiente lo restaura. Sin la variable (por defecto) va **en sombra**: el sitio se baja entero de Pages como siempre y el paso *Download previous site (full)*
+   escribe la línea `cache: modo=shadow estado=… aciertos=… bajados=… rechazados=… ausentes=… respaldo=…` con lo que habría ahorrado. Cuando esa línea diga `estado=al_dia` (o `cdn_desfasado`), `rechazados=0`
+   y `bajados` pequeño durante unos días, pon **`FEED_USE_CACHE = true`**: cada fichero de la caché se acepta solo si su longitud y su sha256 coinciden con el manifiesto, el resto se baja de Pages, y ante
+   cualquier fallo se repite la descarga entera desde Pages (`respaldo=si` y un `::warning::`). **`FEED_USE_CACHE = false`** lo apaga del todo (ni restaura ni guarda). Nada de lo publicado depende de ella.
 
 Un split legítimo (o retirar símbolos a propósito) hace saltar las reglas de continuidad del validador (es justo lo que protege del ×100): lanza el workflow una vez con **allow_regression**.
 
@@ -412,7 +417,7 @@ publicable de Supabase (arriba) y, si algún día se usa el disparador externo, 
 
 ## Dependencias
 
-`requirements.in` lista las dependencias directas con rango (`yfinance>=1.7.0,<2`...: un salto de versión mayor no entra solo).
+`requirements.in` lista las dependencias directas con rango (`yfinance>=1.8.0,<2`...: un salto de versión mayor no entra solo).
 `requirements.txt` se **genera** desde él con versiones exactas y hashes de todas las transitivas, y el job `fetch` (el único que
 ejecuta código de terceros, con `FRED_API_KEY` en el entorno) lo instala con `pip install --require-hashes --no-deps`: un archivo
 cuyo hash no coincida no se instala. Para regenerarlo tras cambiar `requirements.in`:

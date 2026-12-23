@@ -89,7 +89,20 @@ LIST_ID_RE = re.compile(r"^[a-z0-9][a-z0-9\-]{0,39}@(\d{4}-\d{2}-\d{2})$")
 MAX_LISTS_PER_SYMBOL = 10
 MAX_LIST_RANK = 100_000
 MAX_NAME_LEN = 80
-MAX_REGISTRY_SYMBOLS = 400
+# ESCALA_V2 (bloque 3): 400 -> 1.000. Solo es el tope (infraestructura medida con un banco de 1.000 y 2.000 símbolos en
+# auditorias/DISENO_ESCALA_V2.md); el registro NO cambia. Regla del dueño: aviso al 50 % y al 80 % de cada tope (validador), PARADA al 90 % (no se amplía
+# el registro sin una decisión nueva: docs/AMPLIAR_UNIVERSO.md) y error al 100 %.
+MAX_REGISTRY_SYMBOLS = 1000
+# Listas PUBLICADAS (F5): clave opcional `lists` en la RAÍZ del registro, {"<lista>@<AAAA-MM-DD>": {"source": "https://...", "as_of": "AAAA-MM-DD",
+# "size": N, "symbols": [N símbolos del registro, en orden de rango]}}. Solo se define una lista cuando está COMPLETA (len(symbols) == size), con fuente
+# https y fecha igual a la del id; si no, el registro entero es inválido (no hay publicación a medias). Lo que valida se publica tal cual en
+# `index.json.lists` (ver index_lists). Las anotaciones por fila (`symbols[i].lists`) siguen siendo metadatos no publicados y tienen que coincidir
+# con la definición de la raíz cuando esta existe.
+MAX_LISTS = 10
+MAX_LIST_SIZE = MAX_REGISTRY_SYMBOLS           # una lista no puede tener más símbolos que el registro
+MAX_LIST_SOURCE_LEN = 300
+LIST_FIELDS = frozenset({"source", "as_of", "size", "symbols"})
+_SOURCE_RE = re.compile(r"^https://[A-Za-z0-9.\-]+(?::\d{1,5})?(?:/[^\s<>\x00-\x1f\x7f]*)?$")
 _NAME_BAD_RE = re.compile(r"[<>\x00-\x1f\x7f]")
 
 # Frecuencia mínima entre dos refrescos de un símbolo según su nivel. hot = en cada run (AU01-F1: el disparador externo lanza el workflow cada ~60 min en
@@ -108,8 +121,8 @@ class RegistryError(ValueError):
 def registry_problems(doc):
     """Lista de textos con lo que está mal en un registro ya parseado (vacía = válido)."""
     out = []
-    if not isinstance(doc, dict) or set(doc) - {"schema", "symbols"}:
-        return ["la raíz debe ser un objeto con solo `schema` y `symbols`"]
+    if not isinstance(doc, dict) or set(doc) - {"schema", "symbols", "lists"}:
+        return ["la raíz debe ser un objeto con solo `schema`, `symbols` y, opcional, `lists`"]
     if doc.get("schema") != 1:
         out.append("schema del registro != 1")
     rows = doc.get("symbols")
@@ -163,7 +176,80 @@ def registry_problems(doc):
             out.append("%s: country inválido (ISO 3166-1 alfa-2 en mayúsculas)" % where)
         if "lists" in r and not _lists_ok(r["lists"]):
             out.append("%s: lists inválido ({\"<lista>@AAAA-MM-DD\": rango >= 1 o null}, de 1 a %d listas)" % (where, MAX_LISTS_PER_SYMBOL))
+    if "lists" in doc:
+        out += list_problems(doc["lists"], rows)
     return out
+
+
+def _list_id_ok(k):
+    m = LIST_ID_RE.fullmatch(k) if isinstance(k, str) else None
+    if not m:
+        return None
+    try:
+        return datetime.date.fromisoformat(m.group(1))
+    except ValueError:
+        return None
+
+
+def list_problems(lists, rows):
+    """Problemas de la definición de listas de la raíz del registro (vacía = todas publicables). `rows`: filas del registro."""
+    if not isinstance(lists, dict) or not 1 <= len(lists) <= MAX_LISTS:
+        return ["lists (raíz) debe ser un objeto con 1 a %d listas" % MAX_LISTS]
+    out = []
+    by = {r["symbol"].upper(): r for r in rows if isinstance(r, dict) and isinstance(r.get("symbol"), str)}
+    for lid, d in lists.items():
+        cut = _list_id_ok(lid)
+        where = "lists[%s]" % (lid if cut else "?")
+        if cut is None:
+            out.append("%s: id de lista inválido (<lista>@AAAA-MM-DD)" % where)
+            continue
+        if not isinstance(d, dict):
+            out.append("%s: no es un objeto" % where)
+            continue
+        if set(d) != LIST_FIELDS:
+            out.append("%s: campos %s (se esperan %s)" % (where, sorted(map(str, d)), sorted(LIST_FIELDS)))
+        src = d.get("source")
+        if not (isinstance(src, str) and len(src) <= MAX_LIST_SOURCE_LEN and _SOURCE_RE.fullmatch(src)):
+            out.append("%s: source ausente o no es una URL https" % where)
+        if d.get("as_of") != cut.isoformat():
+            out.append("%s: as_of ausente o distinta de la fecha del id" % where)
+        size = d.get("size")
+        if not (type(size) is int and 1 <= size <= MAX_LIST_SIZE):
+            out.append("%s: size inválido (entero de 1 a %d)" % (where, MAX_LIST_SIZE))
+            size = None
+        syms = d.get("symbols")
+        if not isinstance(syms, list):
+            out.append("%s: symbols no es una lista" % where)
+            continue
+        if size is not None and len(syms) != size:
+            out.append("%s: lista incompleta (%d de %d símbolos)" % (where, len(syms), size))
+        seen = set()
+        members = {x.upper() for x in syms if isinstance(x, str)}
+        for pos, s in enumerate(syms, 1):
+            key = s.upper() if isinstance(s, str) else None
+            if key is not None and key in seen:
+                out.append("%s: símbolo repetido %s" % (where, s if safe_symbol(s) else "?"))
+                continue
+            if key is None or key not in by or by[key]["symbol"] != s:
+                out.append("%s: el símbolo %s no está en el registro" % (where, s if safe_symbol(s) else "?"))
+                continue
+            seen.add(key)
+            ann = by[key].get("lists")
+            if not isinstance(ann, dict) or lid not in ann:
+                out.append("%s: %s no lleva la anotación de la lista en su fila" % (where, s))
+            elif ann[lid] is not None and ann[lid] != pos:
+                out.append("%s: %s tiene rango %r en su fila y posición %d en la lista" % (where, s, ann[lid], pos))
+        for key, r in by.items():
+            if isinstance(r.get("lists"), dict) and lid in r["lists"] and key not in members:
+                out.append("%s: %s lleva la anotación de la lista pero no está en ella" % (where, r["symbol"]))
+    return out
+
+
+def index_lists(lists):
+    """Lo que se publica en `index.json.lists` (None = no se publica la clave). `lists` ya validado por registry_problems."""
+    if not lists:
+        return None
+    return {lid: {"id": lid, "source": d["source"], "as_of": d["as_of"], "symbols": list(d["symbols"])} for lid, d in lists.items()}
 
 
 def _lists_ok(v):
@@ -184,6 +270,11 @@ def _lists_ok(v):
 
 def load_registry(path):
     """Lee y valida registry.json. Devuelve la lista de entradas (dicts). Lanza RegistryError si algo está mal."""
+    return load_registry_doc(path)[0]
+
+
+def load_registry_doc(path):
+    """Como load_registry, pero devuelve (filas, listas validadas de la raíz; {} si no hay)."""
     try:
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
@@ -192,7 +283,7 @@ def load_registry(path):
     problems = registry_problems(doc)
     if problems:
         raise RegistryError("; ".join(problems[:12]) + (" (+%d más)" % (len(problems) - 12) if len(problems) > 12 else ""))
-    return doc["symbols"]
+    return doc["symbols"], doc.get("lists", {})
 
 
 # ------------------------------------------------------------------------------------------------------------------------------
@@ -222,6 +313,29 @@ def shard_path(sym):
     return "s/%s/manifest.json" % sym
 
 
+# IMPL2: historial diario propio de cripto (uno por id de CoinGecko), su trozo de manifiesto y el índice de altcoins en sombra. Aditivos.
+COIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._\-]{0,79}$")
+CRYPTO_HIST_GROUP = "crypto/h"                 # clave del grupo en manifest-root.json `groups`
+CRYPTO_HIST_SHARD = "crypto/h-manifest.json"   # trozo de manifiesto del grupo (fuera de crypto/h/ para que ningún id pueda chocar con él)
+ALTCOIN_PATH = "crypto/altcoin_season.json"
+
+
+def safe_coin_id(cid):
+    """Id de CoinGecko admisible como nombre de fichero: regex, sin `..` ni punto final."""
+    return isinstance(cid, str) and COIN_ID_RE.fullmatch(cid) is not None and ".." not in cid and not cid.endswith(".")
+
+
+def profile_path(sym):
+    """Estadísticas de una acción (IMPL2, bloque 3)."""
+    assert safe_symbol(sym)
+    return "s/%s/p.json" % sym
+
+
+def crypto_hist_path(cid):
+    assert safe_coin_id(cid)
+    return "crypto/h/%s.json" % cid
+
+
 # Manifiesto (MANIFEST_ESCALA). Dos formatos que conviven, los dos dentro de schema 2:
 #   formato 1  `manifest.json`: ruta -> bytes + sha256 de TODOS los ficheros de datos. Lo que lee hoy el cliente; crece ~1,3 KB por símbolo.
 #   formato 2  `manifest-root.json` (ficheros globales + huella del trozo de cada símbolo, ~0,1 KB por símbolo) y `s/<SYM>/manifest.json` (los ficheros de
@@ -229,7 +343,50 @@ def shard_path(sym):
 # Ningún manifiesto se lista a sí mismo ni a los otros: los dos formatos describen el mismo conjunto de ficheros de DATOS.
 MANIFEST_FORMAT = 2
 MANIFEST_ROOT = "manifest-root.json"
-MANIFEST_KINDS = ("manifest", "manifest_root", "manifest_shard")
+MANIFEST_KINDS = ("manifest", "manifest_root", "manifest_shard", "crypto_hist_shard")
+
+# `index` y `health` por trozos (aditivo; formato 2 de cada uno): `<nombre>-root.json` (todo menos `symbols`, más la lista de trozos con su huella) y
+# `<nombre>/<NNN>.json` (SPLIT_ROWS símbolos por trozo, en el orden del fichero entero). Son ficheros de DATOS globales: los dos manifiestos los listan como a
+# cualquier otro (la raíz del formato 2 admite 20 globales: 6 + 2 raíces + 2 x MAX_SPLIT_SHARDS = 20, es decir hasta 3.000 símbolos).
+SPLIT_NAMES = ("index", "health")
+SPLIT_FORMAT = 2
+SPLIT_ROWS = 500
+MAX_SPLIT_SHARDS = 6
+# True (hoy): `index.json` y `health.json` son obligatorios; si no caben en su tope, el validador no publica (como siempre). False: el que NO quepa se
+# omite y quedan solo sus trozos (el que cabe se publica igual). Decisión del dueño: un cliente que solo lea el fichero entero recibiría un 404.
+MONOLITH_REQUIRED = True
+
+
+def split_root_path(name):
+    return "%s-root.json" % name
+
+
+def split_shard_path(name, i):
+    return "%s/%03d.json" % (name, i)
+
+
+def join_split(name, root, shards):
+    """Documento entero (`index.json` / `health.json`) a partir de la raíz y sus trozos YA leídos, en orden; None si no encajan. No comprueba huellas."""
+    fmt = name + "_format"
+    if not isinstance(root, dict) or root.get(fmt) != SPLIT_FORMAT or not isinstance(root.get("shards"), list) or len(root["shards"]) != len(shards):
+        return None
+    symbols = [] if name == "index" else {}
+    for i, sh in enumerate(shards):
+        part = sh.get("symbols") if isinstance(sh, dict) and sh.get(fmt) == SPLIT_FORMAT and sh.get("shard") == i else None
+        if not isinstance(part, type(symbols)):
+            return None
+        if name == "index":
+            symbols += part
+        elif set(part) & set(symbols):
+            return None
+        else:
+            symbols.update(part)
+    if root.get("total") != len(symbols):
+        return None
+    doc = {k: v for k, v in root.items() if k not in (fmt, "total", "shards")}
+    doc["symbols"] = symbols
+    return doc
+
 
 _SYM_PART = r"[A-Za-z0-9.^=\-]{1,15}"
 PATH_RES = {
@@ -240,10 +397,18 @@ PATH_RES = {
     "latest": re.compile(r"^s/(%s)/latest\.json$" % _SYM_PART),
     "daily": re.compile(r"^s/(%s)/d/(\d{4})\.json$" % _SYM_PART),
     "intraday": re.compile(r"^s/(%s)/i\.json$" % _SYM_PART),
+    "profile": re.compile(r"^s/(%s)/p\.json$" % _SYM_PART),
     "crypto": re.compile(r"^crypto/latest\.json$"),
+    "crypto_hist": re.compile(r"^crypto/h/([a-z0-9][a-z0-9._\-]{0,79})\.json$"),
+    "crypto_hist_shard": re.compile(r"^crypto/h-manifest\.json$"),
+    "altcoin": re.compile(r"^crypto/altcoin_season\.json$"),
     "macro": re.compile(r"^macro\.json$"),
     "news": re.compile(r"^news\.json$"),
     "health": re.compile(r"^health\.json$"),
+    "index_root": re.compile(r"^index-root\.json$"),
+    "index_shard": re.compile(r"^index/\d{3}\.json$"),
+    "health_root": re.compile(r"^health-root\.json$"),
+    "health_shard": re.compile(r"^health/\d{3}\.json$"),
 }
 
 
@@ -255,8 +420,10 @@ def classify_path(rel):
         m = rx.fullmatch(rel)
         if not m:
             continue
-        sym = m.group(1) if kind in ("latest", "daily", "intraday", "manifest_shard") else None
+        sym = m.group(1) if kind in ("latest", "daily", "intraday", "manifest_shard", "profile") else None
         if sym is not None and not safe_symbol(sym):
+            return None
+        if kind == "crypto_hist" and not safe_coin_id(m.group(1)):
             return None
         year = int(m.group(2)) if kind == "daily" else None
         if year is not None and not (YEAR_MIN <= year <= YEAR_MAX):
@@ -270,15 +437,29 @@ def classify_path(rel):
 # manifest_root: ~105 B por símbolo (huella del trozo) + los globales: 600 KB dan para ~5.500 símbolos. manifest_shard: ≤ 12 ficheros por símbolo
 # (10 años + latest + intradía) a ~120 B cada uno (~1,5 KB); 4 KB deja margen sin dejar pasar un trozo desbocado.
 MAX_BYTES = {
-    "index": 120_000, "manifest": 600_000, "latest": 8_000, "daily": 90_000, "intraday": 60_000,
+    "index": 180_000, "manifest": 1_700_000, "latest": 8_000, "daily": 90_000, "intraday": 60_000,
     "crypto": 400_000, "macro": 250_000, "news": 120_000, "health": 200_000,
     "manifest_root": 600_000, "manifest_shard": 4_000,
+    # IMPL2: 400 puntos de ~33 B (~13 KB) por moneda; el trozo del grupo ~125 B por fichero (160 como mucho: ~20 KB); el índice ~150 B.
+    "crypto_hist": 24_000, "crypto_hist_shard": 40_000, "altcoin": 2_000,
+    # IMPL2, bloque 3: estadísticas de una acción, objetivo 1,5-3 KB (unos 60 campos como mucho).
+    "profile": 6_000,
+    # index/health por trozos: un trozo lleno (500 símbolos) mide ~70 KB (index) y ~60 KB (health) con la composición del banco, no depende de N.
+    # La raíz del índice lleva `lists` (~8 B por símbolo y lista); la de health, `run`, `counts` y `problems` (acotados a 40 símbolos por lista).
+    "index_root": 120_000, "index_shard": 160_000, "health_root": 60_000, "health_shard": 160_000,
 }
-MAX_SITE_BYTES = 120_000_000
-MAX_SITE_FILES = 12_000
+# ESCALA_V2 (bloque 3): index 120 KB -> 180 KB, manifest 600 KB -> 1,7 MB, sitio 120 MB -> 215 MB y 12.000 -> 16.000 ficheros. Medido con el banco
+# (composición real) a 1.000 símbolos: index 140 KB (78 %), manifest 1,31 MB (77 %), 166 MB (77 %) y 12.444 ficheros (78 %): todo por debajo del aviso del
+# 80 %. health (120 KB, 60 %), manifest_root (95 KB) y manifest_shard no cambian. 215 MB es el 21 % del tamaño máximo de un sitio de Pages (1 GB).
+MAX_SITE_BYTES = 215_000_000
+MAX_SITE_FILES = 16_000
 # El validador avisa (::warning:: en el log, no bloquea ni manda /fail a Healthchecks) cuando un tope pasa de esta fracción: MAX_BYTES de cada tipo (el
 # fichero más grande), MAX_SITE_FILES, MAX_SITE_BYTES y MAX_REGISTRY_SYMBOLS.
 HEADROOM_WARN_FRACTION = 0.5
+# ESCALA_V2 (bloque 3): segundo aviso, más fuerte, al 80 %: no ampliar el registro sin decisión del dueño. Al 90 % (HEADROOM_STOP_FRACTION) la regla es
+# PARADA: el validador lo dice en el mismo aviso, pero nada se bloquea hasta el 100 % (error).
+HEADROOM_ALERT_FRACTION = 0.8
+HEADROOM_STOP_FRACTION = 0.9
 # Años de histórico diario que se conservan por símbolo (los más antiguos se podan: cada año es un fichero que hay que volver a incluir
 # en el artefacto de Pages en cada run).
 HISTORY_YEARS = 10
