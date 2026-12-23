@@ -284,6 +284,8 @@ Los precios son **sin ajustar por dividendos** (`Close` de Yahoo ajustado solo p
 
 ### `s/<SYM>/i.json` (solo nivel hot)
 Barras de 5 minutos de las últimas sesiones, con preapertura/postcierre si el mercado las tiene. Se elimina si el símbolo falla (no se arrastra el de ayer).
+Si en un run el símbolo no toca porque se refrescó hace menos de 45 min, el fichero se conserva byte a byte; si ese refresco es más antiguo (p. ej. aplazado porque Yahoo
+limita), se quita.
 
 <!-- ejemplo:intraday -->
 ```json
