@@ -48,6 +48,7 @@ import crypto_history as ch
 import profile_v2 as pf
 import feed_v2_common as c
 import fetch_market_data as fm
+import sanity_check_v2 as sc      # solo biblioteca estándar; AT-04: las MISMAS reglas que el job publish
 
 # --- Cadencia y cupos -------------------------------------------------------------------------------------------------------------
 BACKFILL_MAX_PER_RUN = 80          # descargas largas (5-10 años) por run: reparte el alta de símbolos nuevos y el riesgo de 429
@@ -343,6 +344,8 @@ class Run:
         self.crypto_rows = []          # filas crudas de /coins/markets de ESTE run ([] si CoinGecko falló): alimentan el historial cripto (IMPL2)
         self.crypto_history = None     # resumen para health.json (IMPL2); None = no se generó nada
         self.profiles = Counter()      # IMPL2, bloque 3: recuento de s/<SYM>/p.json de este run (solo para el log)
+        self.isolated = {}             # AT-04: símbolo o id de cripto -> {ruta inválida: "restored" | "excluded"}
+        self.isolate_off = False       # AT-04: demasiados inválidos a la vez: no se aparta nada y el validador bloquea
         self.prev_state = self._load_prev_state()
 
     # -- E/S -----------------------------------------------------------------------------------------------------------------
@@ -749,6 +752,87 @@ class Run:
             self.state[sym] = {k: v for k, v in st.items() if k in ("status", "fail_streak", "last_ok", "last_try", "tier", "dropped", "dropped_why") and v is not None}
         self.stats["backfilled"] = self.backfills
 
+    # -- Símbolos con datos inválidos (AT-04) --------------------------------------------------------------------------------
+    def drop(self, rel):
+        os.remove(os.path.join(self.out, *rel.split("/")))
+        del self.written[rel]
+
+    def find_invalid(self, kinds):
+        """{símbolo o id de cripto: {ruta: [errores]}} de lo escrito que el validador rechazaría. Vacío si con ello se pasa del tope de símbolos
+        apartados: entonces es una rotura general, no se toca nada y el job `publish` no publica (como siempre)."""
+        if self.isolate_off:
+            return {}
+        bad = {}
+        for rel, errs in sc.invalid_symbol_files(self.out, [r for r in self.written if c.classify_path(r)[0] in kinds], self.registry, self.today).items():
+            bad.setdefault(c.classify_path(rel)[1] or rel[len("crypto/h/"):-len(".json")], {})[rel] = errs
+        limit = c.isolate_limit(self.registry)
+        if len(set(self.isolated) | set(bad)) > limit:
+            self.isolate_off = True
+            log("  ! %d símbolos con datos inválidos (máx. %d): fallo generalizado, no se aparta ninguno y el validador bloqueará la publicación" % (
+                len(set(self.isolated) | set(bad)), limit))
+            return {}
+        for key, rels in sorted(bad.items()):
+            for rel, errs in sorted(rels.items()):
+                log("  ! %s: dato inválido, se aparta: %s" % (key, " | ".join(errs)[:300]))
+        return bad
+
+    def isolate_prices(self):
+        """Precio inválido (latest.json o diario): el símbolo entero vuelve a lo publicado antes, marcado `stale`, como si hoy hubiera fallado; si eso
+        tampoco valida (o no hay), se queda fuera. Nunca se corrige un dato. Va antes de macro, que usa estos precios."""
+        entries = {e["symbol"]: e for e in self.registry}
+        for sym, rels in self.find_invalid(("latest", "daily", "intraday")).items():
+            if all(c.classify_path(r)[0] == "intraday" for r in rels):           # el intradía malo se omite solo (como cuando Yahoo no lo da)
+                for rel in rels:
+                    self.drop(rel)
+                self.isolated[sym] = {rel: "excluded" for rel in rels}
+                continue
+            mine = lambda: [r for r in self.written if c.classify_path(r)[1] == sym]                     # noqa: E731,B023
+            for rel in mine():
+                self.drop(rel)
+            had = self.latest.pop(sym, None) is not None
+            kept = self.carry(entries[sym], failed=True)
+            if sc.invalid_symbol_files(self.out, mine(), self.registry, self.today):
+                for rel in mine():
+                    self.drop(rel)
+                self.latest.pop(sym, None)
+                kept = False
+            self.isolated[sym] = {rel: "restored" if kept and rel in self.written else "excluded" for rel in rels}
+            self.mark_isolated(entries[sym], had, kept, bool(mine()))
+
+    def mark_isolated(self, entry, had, kept, has_files):
+        """Estado y contadores del símbolo apartado: un fallo más (`parse`), con el `last_ok` de antes, para que el próximo run lo vuelva a pedir."""
+        sym = entry["symbol"]
+        now = self.state.get(sym) or {}
+        if had and (sym in self.problems["failed"] or sym in self.problems["deferred"]):
+            self.stats["carried_stale"] -= 1                                     # ya se contó al conservarlo; se vuelve a contar abajo si sigue
+        self.stats["carried_stale"] += 1 if kept else 0
+        if sym not in self.problems["failed"]:                                   # si ya había fallado hoy, ese fallo ya está contado
+            if now.get("last_ok") == self.generated_at:
+                self.stats["updated"] -= 1
+            self.stats["failed"] += 1
+            self.problems["failed"][sym] = "parse"
+            old = self.prev_state.get(sym) or {}
+            now = {k: old[k] for k in ("status", "last_ok", "dropped", "dropped_why") if old.get(k) is not None}
+            now.update({"fail_streak": int(old.get("fail_streak", entry["fail_streak"])) + 1, "last_try": self.generated_at, "tier": entry["tier"]})
+            if now.get("status") not in ("active", "invalid", "delisted"):
+                now["status"] = "active"
+            if now["fail_streak"] >= c.FAIL_STREAK_INVALID and now["status"] == "active":
+                now["status"] = "invalid"
+        if not has_files:
+            now.pop("last_ok", None)                                             # sin nada publicado, le toca en el próximo run (alta de nuevo)
+        self.state[sym] = now
+
+    def isolate_files(self, kinds):
+        """Fichero suelto inválido (p.json, crypto/h/<id>.json): se repone el publicado antes si valida; si no, se omite. El precio no se toca."""
+        for key, rels in self.find_invalid(kinds).items():
+            for rel in rels:
+                self.drop(rel)
+                ok = self.copy_prev(rel)
+                if ok and sc.invalid_symbol_files(self.out, [rel], self.registry, self.today):
+                    self.drop(rel)
+                    ok = False
+                self.isolated.setdefault(key, {})[rel] = "restored" if ok else "excluded"
+
     # -- Criptomonedas -------------------------------------------------------------------------------------------------------
     def build_crypto(self):
         rel = "crypto/latest.json"
@@ -1038,6 +1122,9 @@ class Run:
                                           for s, v in list(dropped.items())[:40]}},
             "symbols": self.state,
         }
+        if self.isolated:                                                      # AT-04: aditivo; sin símbolos apartados, health.json es el de siempre
+            counts["isolated"] = len(self.isolated)
+            doc["problems"]["invalid_files"] = capd({rel: act for rels in self.isolated.values() for rel, act in rels.items()})
         yh = yahoo_http_doc(getattr(self, "yahoo_http", None))
         if yh is not None:                                                     # IMPL1 (P1 = A): aditivo, al final de `run`
             doc["run"]["yahoo_http"] = yh
@@ -1193,11 +1280,13 @@ def generate(registry, out, prev=None, now=None, force_all=False, lists=None):
     # fm.YahooHttpCount: peticiones HTTP REALES a Yahoo (FIXES_FETCH_FASE1, AX-10). Desde IMPL1 (P1 = A) también en health.json como run.yahoo_http.
     with Counting() as http, fm.YahooHttpCount() as yhttp:
         run.run_symbols()
+        run.isolate_prices()
         run.build_crypto()
         run.build_crypto_history()
         run.build_macro()
         run.build_news()
         run.build_profiles()
+        run.isolate_files(("profile", "crypto_hist"))
     run.yahoo_http = yhttp
     run.build_index()
     run.build_health(time.monotonic() - t0, http.by)

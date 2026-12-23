@@ -6,6 +6,7 @@ from datetime import date
 
 import pytest
 
+import feed_v2 as f2
 import fetch_market_data as fm
 import profile_v2 as pf
 import sanity_check_v2 as sc
@@ -156,6 +157,9 @@ def test_punta_a_punta_control_negativo_sin_el_filtro_el_validador_corta(world, 
     world.infos["AAPL"] = dict(INFO, priceToBook=0.004)
     monkeypatch.setattr(fm, "fetch_stock_profile", _stock_profile_con_valoracion(world))
     no_filter(monkeypatch)
+    # REQUISITO CAMBIADO (AT-04): sin el filtro, el generador ahora aparta el p.json y el resto se publica (test_aislar_simbolo_invalido_AT04.py). Aquí se
+    # apaga también ese aislamiento para seguir comprobando que el validador, por sí solo, corta la publicación.
+    monkeypatch.setattr(f2.Run, "isolate_files", lambda self, kinds: None)
     a, _ = gen(tmp_path, "ko")
     e, _w = sc.check_site(str(a / "v2"), REG, None, today=date(2026, 10, 27))
     assert any("profile: pb: debe ser > 0" in x for x in e)                 # el mismo mensaje del run real del 19-12-2026
