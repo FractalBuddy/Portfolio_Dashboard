@@ -412,6 +412,17 @@ PATH_RES = {
 }
 
 
+# AT-04: ficheros que se pueden apartar uno a uno si no pasan el validador (los globales no: siguen bloqueando) y tope de símbolos apartados por run.
+ISOLATE_KINDS = ("latest", "daily", "intraday", "profile", "crypto_hist")
+ISOLATE_MAX_FRACTION = 0.03
+ISOLATE_MIN_TOLERATED = 2
+
+
+def isolate_limit(registry):
+    """Símbolos (o criptos) apartados que se toleran en un run: el 3 % de los de Yahoo del registro, y al menos 2. Por encima es una rotura general."""
+    return max(ISOLATE_MIN_TOLERATED, int(ISOLATE_MAX_FRACTION * sum(1 for e in registry if e["kind"] == "yahoo")))
+
+
 def classify_path(rel):
     """('latest'|'daily'|..., símbolo|None, año|None) de una ruta relativa permitida; None si la ruta no es del contrato."""
     if not isinstance(rel, str) or len(rel) > 120 or "\\" in rel or rel.startswith("/"):
