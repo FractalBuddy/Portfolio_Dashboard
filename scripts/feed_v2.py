@@ -660,8 +660,20 @@ class Run:
             self.emit(c.latest_path(sym), old)
         else:
             self.copy_prev(c.latest_path(sym))
+            self.carry_intraday(entry)
         self.latest[sym] = old
         return True
+
+    def carry_intraday(self, entry):
+        """Conserva el i.json de un hot que no toca en este run porque se refrescó hace menos de su intervalo (45 min): sigue siendo el de la sesión que
+        Yahoo daría ahora. Más viejo (aplazado, pausado...) no se arrastra: el cliente lo pintaría como el de hoy. Si el símbolo falla, tampoco."""
+        last_ok = parse_z((self.prev_state.get(entry["symbol"]) or {}).get("last_ok"))
+        if entry["tier"] != "hot" or last_ok is None or self.now - last_ok >= timedelta(hours=c.TIER_MIN_INTERVAL_HOURS["hot"]):
+            return
+        rel = c.intraday_path(entry["symbol"])
+        doc = self.read_prev(rel)
+        if isinstance(doc, dict) and doc.get("currency") == entry["currency"] and doc.get("unit") == entry["unit"]:
+            self.copy_prev(rel)
 
     # -- Todos los símbolos de Yahoo -----------------------------------------------------------------------------------------
     def run_symbols(self):
