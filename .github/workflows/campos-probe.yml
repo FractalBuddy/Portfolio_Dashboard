@@ -1,0 +1,56 @@
+name: Campos probe (sonda de campos y divisas GBp, ADR y Q7; no publica)
+
+# DIAGNÓSTICO MANUAL de auditorias/FIXES_IMPL2_CRIPTO_PERFIL.md (Q3, Q4, Q7): ¿la capitalización de lo que cotiza en peniques (GBp) viene en
+# libras o en peniques?, ¿bookValue / trailingEps / dividendRate de un ADR van en la divisa de cotización o en la de los estados?, ¿qué campos
+# de `info` llegan de verdad (presencia, tipo y rango)? Ver scripts/probe_campos.py y auditorias/FIXES_SONDA_GBP_ADR.md.
+# Solo workflow_dispatch, sin entradas (los símbolos y los límites son constantes del script). NUNCA se programa.
+# NO PUBLICA NADA: sin despliegue, sin commits, sin artefactos, sin Supabase, SIN SECRETOS; solo lectura del repo. No escribe en el sitio.
+# A propósito SIN la condición de refs/heads/main: se lanza desde la rama de la sonda, sin fusionarla.
+# OJO: GitHub solo ofrece "Run workflow" para un workflow_dispatch cuyo fichero ya existe en la rama por defecto; hasta que se fusione,
+# no se puede lanzar (después, se puede elegir la rama al lanzarlo).
+# Salida: el log del paso y el resumen del job (datos públicos de Yahoo). <= 80 peticiones HTTP, >= 1,5 s entre ellas; ante un 429 para limpio.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: campos-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          cache: pip
+
+      - name: Install dependencies (hash-pinned)
+        run: pip install --require-hashes --no-deps -r requirements.txt
+
+      - name: Run campos probe
+        shell: bash
+        run: python scripts/probe_campos.py 2>&1 | tee "$RUNNER_TEMP/campos.log"
+
+      - name: Job summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '### Sonda de campos y divisas (solo lectura)'
+            echo '```'
+            cat "$RUNNER_TEMP/campos.log" 2>/dev/null || echo '(sin log)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

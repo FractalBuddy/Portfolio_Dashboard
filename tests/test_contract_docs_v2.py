@@ -36,6 +36,11 @@ def examples(world, tmp_path, monkeypatch):
     import feed_v2 as f2
     import fetch_market_data as fm
     monkeypatch.setattr(f2, "time", types.SimpleNamespace(monotonic=lambda: 0.0))       # duración del run = 0: ejemplos y tamaños deterministas
+    # IMPL2: 60 monedas, ninguna excluida por categoría y relleno de todas en el primer run, para que el ejemplo del altcoin season salga `ok`
+    import crypto_history as ch
+    from v2_world import default_coins
+    monkeypatch.setattr(fm, "_cg_markets", lambda params, tries=3: [] if "category" in params else default_coins(60))
+    monkeypatch.setattr(ch, "CRYPTO_BACKFILL_PER_RUN", 100)
     prev, _ = gen(tmp_path, "prev")
     world.end = date(2026, 10, 27)
     monkeypatch.setattr(fm, "parse_feed", lambda url, limit=8: [{"title": "Titular de ejemplo", "link": "https://example.com/noticia", "source": "Fuente",
@@ -61,13 +66,19 @@ def examples(world, tmp_path, monkeypatch):
     payload = pv.build_payload(user, {"AAPL"}, fetchers, NOW, lambda code: None)
     watch = [{"user_id": "usuario-1", "funds": [{"isin": "IE0FAKE00001", "name": "Fondo Falso A",
                                                  "url": "https://www.ishares.com/ch/individual/en/products/000001/fake-fund-a",
-                                                 "proxy_symbol": "FAKEP", "prev_price": 25.4}], "symbols": ["AAPL", "FAKE1"]}]
+                                                 "proxy_symbol": "FAKEP", "prev_price": 25.4, "prev_nav_date_iso": "2026-10-23"}], "symbols": ["AAPL", "FAKE1"]}]
     mf = jl(site, "manifest.json")
+    root = jl(site, "manifest-root.json")
+    shard = jl(site, "s/SWDA.L/manifest.json")
     health = jl(site, "health.json")
     latest = jl(site, "s/SWDA.L/latest.json")
     latest["sparkline"] = latest["sparkline"][-5:]          # (el real lleva 30; el último es siempre `price`)
     return {
         "index": cut(jl(site, "index.json"), 3, ("symbols",)),
+        "index_root": jl(site, "index-root.json"),
+        "index_shard": cut(jl(site, "index/000.json"), 2, ("symbols",)),
+        "health_root": jl(site, "health-root.json"),
+        "health_shard": cut(jl(site, "health/000.json"), 2, ("symbols",)),
         "latest": latest,
         "daily": cut(jl(site, "s/SWDA.L/d/2026.json"), 3, ("d", "o", "h", "l", "c", "v")),
         "intraday": cut(jl(site, "s/AAPL/i.json"), 3, ("t", "c")),
@@ -76,9 +87,22 @@ def examples(world, tmp_path, monkeypatch):
         "news": jl(site, "news.json") | {"general": jl(site, "news.json")["general"][:1], "watchlist": jl(site, "news.json")["watchlist"][:1]},
         "health": cut(health, 2, ("symbols",)),
         "manifest": mf | {"files": {k: mf["files"][k] for k in ("index.json", "s/SWDA.L/latest.json", "s/SWDA.L/d/2026.json")}},   # (health.json cambia en cada run)
+        "manifest_root": root | {"files": {k: root["files"][k] for k in ("index.json", "crypto/latest.json")},
+                                 "symbols": {k: root["symbols"][k] for k in ("AAPL", "SWDA.L")}},
+        "manifest_shard": shard | {"files": {k: shard["files"][k] for k in ("s/SWDA.L/latest.json", "s/SWDA.L/d/2026.json")}},
+        "crypto_hist": (lambda h: h | {"points": h["points"][-3:]})(jl(site, "crypto/h/bitcoin.json")),   # (los 3 últimos: `as_of` es la fecha del último)
+        "altcoin": jl(site, "crypto/altcoin_season.json"),
+        "crypto_hist_shard": (lambda g: g | {"files": dict(list(g["files"].items())[:2])})(jl(site, "crypto/h-manifest.json")),
+        "profile": profile_example(),
         "watch": watch,
         "payload": payload,
     }
+
+
+def profile_example():
+    """s/<SYM>/p.json (IMPL2, bloque 3) generado por el código con un `info` sintético con la forma de Yahoo (el de los tests de p.json)."""
+    from test_impl2_profiles import doc_for, INFO
+    return doc_for(INFO)
 
 
 def render(obj):
@@ -102,7 +126,15 @@ def test_los_ejemplos_pasan_los_validadores_de_esquema(examples):
     ctx = sc.Ctx(REG, date(2026, 10, 27))
     assert sc.INDEX_SPEC(examples["index"], ctx) is None
     assert sc.LATEST_SPEC(examples["latest"], ctx) is None
-    for k, spec in (("crypto", sc.CRYPTO_SPEC), ("macro", sc.MACRO_SPEC), ("news", sc.NEWS_SPEC), ("health", sc.HEALTH_SPEC), ("manifest", sc.MANIFEST_SPEC)):
+    for k, spec in (("crypto", sc.CRYPTO_SPEC), ("macro", sc.MACRO_SPEC), ("news", sc.NEWS_SPEC), ("health", sc.HEALTH_SPEC), ("manifest", sc.MANIFEST_SPEC),
+                    ("manifest_root", sc.MANIFEST_ROOT_SPEC), ("manifest_shard", sc.MANIFEST_SHARD_SPEC), ("crypto_hist", sc.CRYPTO_HIST_SPEC),
+                    ("altcoin", sc.ALTCOIN_SPEC), ("crypto_hist_shard", sc.CRYPTO_HIST_SHARD_SPEC)):
         assert spec(examples[k], ctx) is None, k
+    assert examples["altcoin"]["status"] == "ok" and "crypto_history" in examples["health"]
+    hctx = sc.Ctx(REG, date(2026, 10, 27))
+    sc.check_crypto_hist_doc(examples["crypto_hist"], "crypto/h/bitcoin.json", hctx)
+    sc.check_altcoin_doc(examples["altcoin"], hctx)
+    sc.check_profile_doc(examples["profile"], "AAPL", "s/AAPL/p.json", hctx)
+    assert hctx.errors == []
     assert pv.payload_problems(examples["payload"], date(2026, 10, 27)) == []
     assert examples["watch"] and pv.parse_watch(examples["watch"], lambda t, n: t)[1] == 0

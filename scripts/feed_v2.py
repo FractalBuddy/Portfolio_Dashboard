@@ -22,10 +22,14 @@ alternative.me, CoinGecko, RSS):
     (GBp frente a GBP), el símbolo NO se publica en este run.
   * Además: cripto (CoinGecko, hasta 250 por lote), macro (FX, tipos, IPC, VIX, Fear & Greed, calendario), noticias y salud del run.
 
-Salida (todo bajo --out): index.json, s/<SYM>/{latest.json,d/<AAAA>.json,i.json}, crypto/latest.json, macro.json, news.json, health.json y
-manifest.json (ruta -> bytes + sha256 de todo lo anterior). El workflow lo valida con `sanity_check_v2.py` y lo publica con deploy-pages.
+Salida (todo bajo --out): index.json, s/<SYM>/{latest.json,d/<AAAA>.json,i.json}, crypto/latest.json, macro.json, news.json, health.json,
+index-root.json + index/<NNN>.json y health-root.json + health/<NNN>.json (los mismos datos que index.json y health.json, por trozos; aditivo),
+crypto/h/<id>.json + crypto/altcoin_season.json (IMPL2: historial cripto propio y altcoin season en sombra, ver crypto_history.py),
+manifest.json (formato 1: ruta -> bytes + sha256 de todo lo anterior) y, aditivo desde MANIFEST_ESCALA, manifest-root.json + s/<SYM>/manifest.json
+(formato 2: el mismo contenido partido por símbolo). El workflow lo valida con `sanity_check_v2.py` y lo publica con deploy-pages.
 """
 import argparse
+import functools
 import hashlib
 import json
 import math
@@ -40,8 +44,11 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
+import crypto_history as ch
+import profile_v2 as pf
 import feed_v2_common as c
 import fetch_market_data as fm
+import sanity_check_v2 as sc      # solo biblioteca estándar; AT-04: las MISMAS reglas que el job publish
 
 # --- Cadencia y cupos -------------------------------------------------------------------------------------------------------------
 BACKFILL_MAX_PER_RUN = 80          # descargas largas (5-10 años) por run: reparte el alta de símbolos nuevos y el riesgo de 429
@@ -57,6 +64,11 @@ FAIL_CLASSES = ("empty", "http_error", "timeout", "parse", "unit", "suspect")   
 DROP_REASONS = ("close_missing", "close_not_finite", "close_le_0", "spike", "price_range", "unknown")  # motivo de una barra descartada; `unknown` = anotada antes de registrar el motivo
 DROPPED_KEEP = 50                  # fechas descartadas que se recuerdan por símbolo en health.json (el tope de arriba ya las corta mucho antes)
 INTRADAY_MAX_BARS = 800
+# Refresco warm escalonado (DISENO_ESCALA_V2 § 4.1), APAGADO: con WARM_STAGGER = False y sin la variable FEED_WARM_STAGGER=true, nada cambia. Encendido, cada
+# run refresca como mucho ceil(warm / WARM_STAGGER_RUNS_PER_DAY) de los warm que tocan, los más antiguos primero, en vez de todos en el primer run del día.
+WARM_STAGGER = False
+WARM_STAGGER_RUNS_PER_DAY = 8      # runs con trabajo al día que se esperan; si hay menos, un warm tarda más de un día en volver a tocar
+WARM_STAGGER_MAX_AGE_HOURS = 96    # un warm sin refrescar desde hace más entra aunque no quede cupo (cubre el fin de semana; el validador admite 6 días)
 V2_YAHOO_BUDGET_SECONDS = 13 * 60
 V2_HARD_BUDGET_SECONDS = 17 * 60   # BE-12: tope global del run (el job tiene más margen para descargar el sitio anterior y subir el artefacto)
 CRYPTO_TOP_N = 250
@@ -71,7 +83,7 @@ CAL_PATTERNS = (                   # (regex sobre el nombre de la publicación e
     (r"^Gross Domestic Product", "US GDP"), (r"^Personal Income and Outlays", "US Personal Income and Outlays (PCE)"),
     (r"^FOMC Press Release", "FOMC decision"), (r"Advance Monthly Sales for Retail", "US Retail Sales"),
 )
-_COIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._\-]{0,79}$")
+_COIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._\-]{0,79}$")   # se usa con fullmatch: `$` aceptaría un «\n» final
 _COIN_SYM_RE = re.compile(r"^[A-Za-z0-9.\-]{1,15}$")
 _FX_PAIR_RE = re.compile(r"^([A-Z]{3})([A-Z]{3})=X$")
 
@@ -91,11 +103,53 @@ def parse_z(s):
         return None
 
 
-def parse_day(s):
+def _parse_day_uncached(s):
+    """La versión de siempre, sin memoria (la usa la prueba que exige el sitio idéntico byte a byte con y sin la optimización)."""
     try:
         return datetime.strptime(str(s)[:10], "%Y-%m-%d").date()
     except ValueError:
         return None
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def _parse_day_key(key):
+    return _parse_day_uncached(key)
+
+
+def parse_day(s):
+    """Fecha (date) de los 10 primeros caracteres de `s`, o None. ESCALA_V2, bloque 2: memorizada (es una función pura de esos 10 caracteres y las mismas
+    ~520 fechas se repiten en todos los símbolos; strptime era la mitad del CPU del build). `date` es inmutable: compartir el objeto no cambia nada."""
+    return _parse_day_key(str(s)[:10])
+
+
+def warm_stagger_on():
+    """¿Refresco warm escalonado? La variable FEED_WARM_STAGGER manda si vale exactamente `true` o `false`; vacía u otra cosa, la constante."""
+    v = os.environ.get("FEED_WARM_STAGGER", "").strip().lower()
+    return v == "true" if v in ("true", "false") else WARM_STAGGER
+
+
+YAHOO_HTTP_KIND_RE = re.compile(r"^(?:chart:[a-z0-9]{1,12}|quoteSummary|timeseries|quote|search|otro)$")
+YAHOO_HTTP_MAX_KINDS = 30
+
+
+def yahoo_http_doc(counter):
+    """`run.yahoo_http` de health.json (IMPL1, decisión P1 = A): peticiones HTTP REALES a Yahoo del run, por clase de fm.yahoo_http_kind.
+    {"total": n, "by_kind": {clase: n}}; total = suma de by_kind. Una clase con forma inesperada (no debería pasar: las fija el código) se suma a
+    "otro"; las de cuenta 0 no se escriben. Sin contador (p. ej. build_health llamado suelto) -> None y el campo no aparece."""
+    if counter is None:
+        return None
+    by = Counter()
+    for k, v in getattr(counter, "by", {}).items():
+        n = int(v)
+        if n > 0:
+            by[k if isinstance(k, str) and YAHOO_HTTP_KIND_RE.fullmatch(k) else "otro"] += n
+    kinds = sorted(by.items())
+    if len(kinds) > YAHOO_HTTP_MAX_KINDS:                                       # tope de tamaño: lo que sobra va a "otro" (el total no cambia)
+        keep, rest = kinds[:YAHOO_HTTP_MAX_KINDS - 1], kinds[YAHOO_HTTP_MAX_KINDS - 1:]
+        by = Counter(dict(keep))
+        by["otro"] += sum(v for _, v in rest)
+        kinds = sorted(by.items())
+    return {"total": sum(v for _, v in kinds), "by_kind": dict(kinds)}
 
 
 class Counting:
@@ -268,8 +322,9 @@ def check_unit(entry, observed):
 # Un run
 # ------------------------------------------------------------------------------------------------------------------------------
 class Run:
-    def __init__(self, registry, out, prev, now, force_all=False):
+    def __init__(self, registry, out, prev, now, force_all=False, lists=None):
         self.registry = registry
+        self.lists = lists or {}        # listas de la raíz del registro, ya validadas (F5); se publican en index.json
         self.out, self.prev = out, prev
         self.now = now
         self.today = now.date()
@@ -286,6 +341,11 @@ class Run:
         self.stop = False
         self.backfills = 0
         self.unit_seen = {}            # símbolo -> {registro, yahoo} del desajuste de unidad de este run
+        self.crypto_rows = []          # filas crudas de /coins/markets de ESTE run ([] si CoinGecko falló): alimentan el historial cripto (IMPL2)
+        self.crypto_history = None     # resumen para health.json (IMPL2); None = no se generó nada
+        self.profiles = Counter()      # IMPL2, bloque 3: recuento de s/<SYM>/p.json de este run (solo para el log)
+        self.isolated = {}             # AT-04: símbolo o id de cripto -> {ruta inválida: "restored" | "excluded"}
+        self.isolate_off = False       # AT-04: demasiados inválidos a la vez: no se aparta nada y el validador bloquea
         self.prev_state = self._load_prev_state()
 
     # -- E/S -----------------------------------------------------------------------------------------------------------------
@@ -318,8 +378,34 @@ class Run:
 
     def _load_prev_state(self):
         h = self.read_prev("health.json")
+        if not isinstance(h, dict):                                            # sin health.json (ya no cabía): el mismo documento, por trozos
+            h = self.read_prev_split("health")
         st = h.get("symbols") if isinstance(h, dict) else None
         return st if isinstance(st, dict) else {}
+
+    def read_prev_split(self, name):
+        """`<nombre>.json` del sitio anterior recompuesto de su raíz y sus trozos (site_download ya verificó cada fichero), o None."""
+        root = self.read_prev(c.split_root_path(name))
+        n = len(root["shards"]) if isinstance(root, dict) and isinstance(root.get("shards"), list) else 0
+        return c.join_split(name, root, [self.read_prev(c.split_shard_path(name, i)) for i in range(n)]) if n <= c.MAX_SPLIT_SHARDS else None
+
+    def emit_split(self, name, doc):
+        """Publica `doc` entero (`<nombre>.json`, como siempre) y, aditivo, por trozos. Los trozos no llevan `generated_at`: si sus filas no cambian, son
+        idénticos byte a byte y su huella en la raíz también. El entero solo se omite si no cabe en su tope Y c.MONOLITH_REQUIRED es False."""
+        if c.MONOLITH_REQUIRED or len(c.dumps(doc)) <= c.MAX_BYTES[name]:
+            self.emit(name + ".json", doc)
+        else:
+            log("  ~ %s.json no cabe en su tope (%d bytes): solo se publica por trozos" % (name, c.MAX_BYTES[name]))
+        fmt = name + "_format"
+        rows = doc["symbols"] if isinstance(doc["symbols"], list) else list(doc["symbols"].items())
+        shards = []
+        for i, k in enumerate(range(0, len(rows), c.SPLIT_ROWS)):
+            part, rel = rows[k:k + c.SPLIT_ROWS], c.split_shard_path(name, i)
+            self.emit(rel, {"schema": c.SCHEMA, fmt: c.SPLIT_FORMAT, "shard": i, "symbols": part if isinstance(doc["symbols"], list) else dict(part)})
+            shards.append(dict({"path": rel, "n": len(part)}, **self._digest(rel)))
+        root = {"schema": c.SCHEMA, fmt: c.SPLIT_FORMAT}
+        root.update({k: v for k, v in doc.items() if k not in ("schema", "symbols")})
+        self.emit(c.split_root_path(name), dict(root, total=len(rows), shards=shards))
 
     def prev_year_files(self, sym):
         d = self.prev_path("s/%s/d" % sym)
@@ -366,6 +452,27 @@ class Run:
         if self.force_all or last_ok is None:
             return True
         return (self.now - last_ok) >= timedelta(hours=c.TIER_MIN_INTERVAL_HOURS[entry["tier"]])
+
+    def stagger_warm(self, due):
+        """Quita de `due` los warm que no caben en el cupo de este run (se quedan como los que no tocan: se conserva lo publicado, sin contarlos como
+        aplazados ni fallidos). Nunca recorta hot, cold, un alta (sin `last_ok`), un reintento semanal de `invalid`/`delisted` ni un warm con más de
+        WARM_STAGGER_MAX_AGE_HOURS; estos últimos gastan cupo. Orden: el que lleva más tiempo sin INTENTARSE (así uno que falla no acapara el cupo)."""
+        total = sum(1 for e in self.registry if e["kind"] == "yahoo" and e["tier"] == "warm" and self.status_of(e) == "active")
+        late, wait = 0, []
+        for i, e in enumerate(due):
+            st = self.prev_state.get(e["symbol"]) or {}
+            ok = parse_z(st.get("last_ok"))
+            if e["tier"] != "warm" or self.status_of(e) != "active" or ok is None:
+                continue
+            if self.now - ok > timedelta(hours=WARM_STAGGER_MAX_AGE_HOURS):
+                late += 1
+            else:
+                wait.append((max(ok, parse_z(st.get("last_try")) or ok), i, e["symbol"]))
+        quota = max(0, -(-total // WARM_STAGGER_RUNS_PER_DAY) - late)
+        out = {sym for _t, _i, sym in sorted(wait)[quota:]}
+        log("  warm escalonado: %d activos, %d tocaban, %d con más de %d h, %d esperan a otro run" % (
+            total, late + len(wait), late, WARM_STAGGER_MAX_AGE_HOURS, len(out)))
+        return [e for e in due if e["symbol"] not in out]
 
     # -- Un símbolo ----------------------------------------------------------------------------------------------------------
     def update_symbol(self, entry):
@@ -556,8 +663,20 @@ class Run:
             self.emit(c.latest_path(sym), old)
         else:
             self.copy_prev(c.latest_path(sym))
+            self.carry_intraday(entry)
         self.latest[sym] = old
         return True
+
+    def carry_intraday(self, entry):
+        """Conserva el i.json de un hot que no toca en este run porque se refrescó hace menos de su intervalo (45 min): sigue siendo el de la sesión que
+        Yahoo daría ahora. Más viejo (aplazado, pausado...) no se arrastra: el cliente lo pintaría como el de hoy. Si el símbolo falla, tampoco."""
+        last_ok = parse_z((self.prev_state.get(entry["symbol"]) or {}).get("last_ok"))
+        if entry["tier"] != "hot" or last_ok is None or self.now - last_ok >= timedelta(hours=c.TIER_MIN_INTERVAL_HOURS["hot"]):
+            return
+        rel = c.intraday_path(entry["symbol"])
+        doc = self.read_prev(rel)
+        if isinstance(doc, dict) and doc.get("currency") == entry["currency"] and doc.get("unit") == entry["unit"]:
+            self.copy_prev(rel)
 
     # -- Todos los símbolos de Yahoo -----------------------------------------------------------------------------------------
     def run_symbols(self):
@@ -569,6 +688,8 @@ class Run:
                 due.append(e)
         pos = {e["symbol"]: i for i, e in enumerate(entries)}
         due.sort(key=lambda e: (order[e["tier"]], pos[e["symbol"]]))
+        if warm_stagger_on() and not self.force_all:
+            due = self.stagger_warm(due)
         self.stats["due"] = len(due)
         results = {}
         for e in due:
@@ -643,6 +764,87 @@ class Run:
             self.state[sym] = {k: v for k, v in st.items() if k in ("status", "fail_streak", "last_ok", "last_try", "tier", "dropped", "dropped_why") and v is not None}
         self.stats["backfilled"] = self.backfills
 
+    # -- Símbolos con datos inválidos (AT-04) --------------------------------------------------------------------------------
+    def drop(self, rel):
+        os.remove(os.path.join(self.out, *rel.split("/")))
+        del self.written[rel]
+
+    def find_invalid(self, kinds):
+        """{símbolo o id de cripto: {ruta: [errores]}} de lo escrito que el validador rechazaría. Vacío si con ello se pasa del tope de símbolos
+        apartados: entonces es una rotura general, no se toca nada y el job `publish` no publica (como siempre)."""
+        if self.isolate_off:
+            return {}
+        bad = {}
+        for rel, errs in sc.invalid_symbol_files(self.out, [r for r in self.written if c.classify_path(r)[0] in kinds], self.registry, self.today).items():
+            bad.setdefault(c.classify_path(rel)[1] or rel[len("crypto/h/"):-len(".json")], {})[rel] = errs
+        limit = c.isolate_limit(self.registry)
+        if len(set(self.isolated) | set(bad)) > limit:
+            self.isolate_off = True
+            log("  ! %d símbolos con datos inválidos (máx. %d): fallo generalizado, no se aparta ninguno y el validador bloqueará la publicación" % (
+                len(set(self.isolated) | set(bad)), limit))
+            return {}
+        for key, rels in sorted(bad.items()):
+            for rel, errs in sorted(rels.items()):
+                log("  ! %s: dato inválido, se aparta: %s" % (key, " | ".join(errs)[:300]))
+        return bad
+
+    def isolate_prices(self):
+        """Precio inválido (latest.json o diario): el símbolo entero vuelve a lo publicado antes, marcado `stale`, como si hoy hubiera fallado; si eso
+        tampoco valida (o no hay), se queda fuera. Nunca se corrige un dato. Va antes de macro, que usa estos precios."""
+        entries = {e["symbol"]: e for e in self.registry}
+        for sym, rels in self.find_invalid(("latest", "daily", "intraday")).items():
+            if all(c.classify_path(r)[0] == "intraday" for r in rels):           # el intradía malo se omite solo (como cuando Yahoo no lo da)
+                for rel in rels:
+                    self.drop(rel)
+                self.isolated[sym] = {rel: "excluded" for rel in rels}
+                continue
+            mine = lambda: [r for r in self.written if c.classify_path(r)[1] == sym]                     # noqa: E731,B023
+            for rel in mine():
+                self.drop(rel)
+            had = self.latest.pop(sym, None) is not None
+            kept = self.carry(entries[sym], failed=True)
+            if sc.invalid_symbol_files(self.out, mine(), self.registry, self.today):
+                for rel in mine():
+                    self.drop(rel)
+                self.latest.pop(sym, None)
+                kept = False
+            self.isolated[sym] = {rel: "restored" if kept and rel in self.written else "excluded" for rel in rels}
+            self.mark_isolated(entries[sym], had, kept, bool(mine()))
+
+    def mark_isolated(self, entry, had, kept, has_files):
+        """Estado y contadores del símbolo apartado: un fallo más (`parse`), con el `last_ok` de antes, para que el próximo run lo vuelva a pedir."""
+        sym = entry["symbol"]
+        now = self.state.get(sym) or {}
+        if had and (sym in self.problems["failed"] or sym in self.problems["deferred"]):
+            self.stats["carried_stale"] -= 1                                     # ya se contó al conservarlo; se vuelve a contar abajo si sigue
+        self.stats["carried_stale"] += 1 if kept else 0
+        if sym not in self.problems["failed"]:                                   # si ya había fallado hoy, ese fallo ya está contado
+            if now.get("last_ok") == self.generated_at:
+                self.stats["updated"] -= 1
+            self.stats["failed"] += 1
+            self.problems["failed"][sym] = "parse"
+            old = self.prev_state.get(sym) or {}
+            now = {k: old[k] for k in ("status", "last_ok", "dropped", "dropped_why") if old.get(k) is not None}
+            now.update({"fail_streak": int(old.get("fail_streak", entry["fail_streak"])) + 1, "last_try": self.generated_at, "tier": entry["tier"]})
+            if now.get("status") not in ("active", "invalid", "delisted"):
+                now["status"] = "active"
+            if now["fail_streak"] >= c.FAIL_STREAK_INVALID and now["status"] == "active":
+                now["status"] = "invalid"
+        if not has_files:
+            now.pop("last_ok", None)                                             # sin nada publicado, le toca en el próximo run (alta de nuevo)
+        self.state[sym] = now
+
+    def isolate_files(self, kinds):
+        """Fichero suelto inválido (p.json, crypto/h/<id>.json): se repone el publicado antes si valida; si no, se omite. El precio no se toca."""
+        for key, rels in self.find_invalid(kinds).items():
+            for rel in rels:
+                self.drop(rel)
+                ok = self.copy_prev(rel)
+                if ok and sc.invalid_symbol_files(self.out, [rel], self.registry, self.today):
+                    self.drop(rel)
+                    ok = False
+                self.isolated.setdefault(key, {})[rel] = "restored" if ok else "excluded"
+
     # -- Criptomonedas -------------------------------------------------------------------------------------------------------
     def build_crypto(self):
         rel = "crypto/latest.json"
@@ -654,7 +856,10 @@ class Run:
                                         "sparkline": "false", "price_change_percentage": "24h,7d"})
                 if page < pages:
                     fm._nap(2.5)
-            coins = normalize_coins(rows[:CRYPTO_TOP_N], self.today)
+            tiny = []
+            coins = normalize_coins(rows[:CRYPTO_TOP_N], self.today, dropped=tiny)
+            if tiny:
+                log("  ! cripto: %d monedas descartadas por precio < %g USD (redondeado a 8 decimales sería 0): %s" % (len(tiny), CRYPTO_MIN_PRICE, tiny[:10]))
             if len(coins) < 20:
                 raise ValueError("CoinGecko devolvió muy pocas monedas útiles (%d)" % len(coins))
             self.emit(rel, {"schema": c.SCHEMA, "generated_at": self.generated_at, "currency": "USD", "unit": "currency",
@@ -670,6 +875,7 @@ class Run:
                 log("  ! cripto del registro que no aparece en el lote de CoinGecko (dormant, not_listed): %s" % miss[:10])
             self.stats["crypto"] = len(coins)
             self.crypto_coins = coins
+            self.crypto_rows = [r for r in rows[:CRYPTO_TOP_N] if isinstance(r, dict)]
             return
         except Exception as e:                                               # noqa: BLE001
             log("  ! cripto: %s" % type(e).__name__)
@@ -683,11 +889,171 @@ class Run:
             self.crypto_coins = old["coins"]
             self.stats["crypto_stale"] = 1
 
+    # -- Historial cripto propio y altcoin season en sombra (IMPL2) ----------------------------------------------------------
+    def prev_coin_ids(self):
+        d = self.prev_path(c.CRYPTO_HIST_GROUP)
+        if not d or not os.path.isdir(d):
+            return []
+        out = []
+        for name in sorted(os.listdir(d)):
+            cid = name[:-5] if name.endswith(".json") else None
+            if cid and c.safe_coin_id(cid):
+                out.append(cid)
+        return out
+
+    def build_crypto_history(self):
+        """Alimenta crypto/h/<id>.json con el lote de /coins/markets de ESTE run (cero peticiones nuevas), rellena hacia atrás unas pocas monedas por run
+        con /market_chart y calcula una vez al día crypto/altcoin_season.json. Si CoinGecko falló en este run, todo lo anterior se conserva tal cual."""
+        prev_ids = self.prev_coin_ids()
+        states, bad = {}, []
+        for cid in prev_ids:
+            st = ch.load_doc(self.read_prev(c.crypto_hist_path(cid)), cid)
+            if st is None:
+                bad.append(cid)
+            else:
+                states[cid] = st
+        if bad:
+            log("  ! historial cripto: %d ficheros del sitio anterior ilegibles o inválidos (se descartan): %s" % (len(bad), bad[:5]))
+        rows = self.crypto_rows
+        alt_status = None
+        if not rows:                                                           # CoinGecko falló: nada nuevo, se copia lo anterior byte a byte
+            for cid in states:
+                self.copy_prev(c.crypto_hist_path(cid))
+            if self.copy_prev(c.ALTCOIN_PATH):
+                old = self.read_prev(c.ALTCOIN_PATH)
+                alt_status = old.get("status") if isinstance(old, dict) else None
+            docs = [ch.make_doc(cid, st, self.today) for cid, st in states.items()]
+            self.crypto_history = dict(ch.coverage([d for d in docs if d]), index_status=alt_status if alt_status in ch.INDEX_STATUSES else "none")
+            log("  ~ historial cripto: CoinGecko no respondió; se conservan %d monedas sin puntos nuevos" % len(states))
+            return
+        syms = {co["id"]: co["symbol"] for co in self.crypto_coins}             # ya validados por normalize_coins
+        chosen = [cid for cid in ch.select(rows) if cid in syms]                 # (una fila que normalize_coins descarta no entra: no se pediría en vano)
+        prices = ch.fresh_prices(self.crypto_coins, self.today)
+        today = self.today.isoformat()
+        added = 0
+        for cid in chosen:
+            st = states.setdefault(cid, {"symbol": "", "points": {}, "backfill": None, "out_since": None})
+            st["out_since"] = None
+            st["symbol"] = syms[cid]
+            if cid in prices:
+                st["points"][today] = (prices[cid][1], "r")                     # el último run del día sustituye al anterior
+                added += 1
+        retired = []
+        for cid, st in states.items():
+            if cid in chosen:
+                continue
+            st["out_since"] = st.get("out_since") or today
+            if (self.today - ch.parse_day(st["out_since"])).days >= ch.CRYPTO_HISTORY_RETIRE_DAYS:
+                retired.append(cid)
+        extra = len(states) - len(retired) - ch.CRYPTO_HISTORY_MAX_FILES
+        if extra > 0:
+            leaving = sorted((st["out_since"], cid) for cid, st in states.items() if st.get("out_since") and cid not in retired)
+            retired += [cid for _, cid in leaving[:extra]]
+        for cid in retired:
+            del states[cid]
+        bf = ch.backfill(states, chosen, self.today)
+        docs = []
+        for cid in sorted(states):
+            doc = ch.make_doc(cid, states[cid], self.today)
+            if doc and doc["symbol"]:
+                self.emit(c.crypto_hist_path(cid), doc)
+                docs.append(doc)
+        alt = self.build_altcoin(rows, states)
+        alt_status = alt.get("status") if isinstance(alt, dict) else None
+        self.crypto_history = dict(ch.coverage(docs), index_status=alt_status if alt_status in ch.INDEX_STATUSES else "none")
+        log("  historial cripto: %d monedas (%d con punto de hoy), %d retiradas; relleno: %d de %d llamadas%s; cobertura mín./mediana %s/%s días" % (
+            len(docs), added, len(retired), bf["done"], bf["calls"], (", parado (%s)" % bf["stopped"]) if bf["stopped"] else "",
+            self.crypto_history["days_min"], self.crypto_history["days_median"]))
+
+    def build_altcoin(self, rows, states):
+        """crypto/altcoin_season.json: una vez al día UTC, sobre el último día CERRADO (ayer). Si el del sitio anterior ya es de ayer, se copia tal cual."""
+        as_of = self.today - timedelta(days=1)
+        old = self.read_prev(c.ALTCOIN_PATH)
+        if isinstance(old, dict) and old.get("as_of") == as_of.isoformat() and old.get("status") in ch.INDEX_STATUSES and self.copy_prev(c.ALTCOIN_PATH):
+            doc = old
+        else:
+            doc = ch.altcoin_index(rows, states, fm._alt_excluded_ids(), as_of)        # 4 llamadas a CoinGecko (categorías), una vez al día
+            self.emit(c.ALTCOIN_PATH, doc)
+        v1 = ch.v1_altcoin(os.environ["FEED_V1_PATH"]) if os.environ.get("FEED_V1_PATH") else None
+        log("  altcoin season (sombra, 90 d a %s): propio %s (n=%s, superan a BTC %s, %s) | v1: %s" % (
+            doc["as_of"], doc.get("index", "—"), doc.get("n"), doc.get("beat_btc", "—"), doc.get("status"),
+            "%s (n=%s, superan %s%s)" % (v1.get("value"), v1.get("total"), v1.get("outperforming"), ", stale" if v1.get("stale") else "") if v1
+            else "no disponible en este run (FEED_V1_PATH sin fijar o ilegible)"))
+        return doc
+
+    # -- Estadísticas de acciones: s/<SYM>/p.json (IMPL2, bloque 3) -----------------------------------------------------------
+    def profile_candidates(self):
+        """Lo que puede ser una acción: Yahoo, activo, importe en divisa (no índices, tipos de cambio ni futuros). Si es una acción lo dice Yahoo
+        (quoteType); lo que no lo es se queda con un p.json de solo el tipo."""
+        return [e for e in self.registry if e["kind"] == "yahoo" and e["status"] == "active" and e["unit"] in ("currency", "subunit")
+                and not e["symbol"].startswith("^") and not e["symbol"].endswith(("=F", "=X"))]
+
+    def fetch_profile(self, sym):
+        """UNA llamada a fm.fetch_stock_profile (la de v1, sin tocar) y el `info` del que salió: se recoge envolviendo fm.parse_stock_profile
+        durante la llamada (fetch_stock_profile la llama con el `info` de Yahoo; la envoltura solo lo guarda). -> (perfil, info o None)."""
+        seen = {}
+        orig = fm.parse_stock_profile
+
+        def spy(info):
+            seen["info"] = info
+            return orig(info)
+        fm.parse_stock_profile = spy
+        try:
+            prof = fm.fetch_stock_profile(sym)
+        finally:
+            fm.parse_stock_profile = orig
+        return prof, seen.get("info")
+
+    def build_profiles(self):
+        """Cadencia semanal escalonada (pf.plan): nuevas primero, después las más antiguas, cupo diario ceil(N/7), tope duro PROFILE_MAX_PER_RUN.
+        Lo que no toca, falla o vendría peor se conserva tal cual (copia del sitio anterior); un p.json nunca se sustituye por uno vacío o más pobre."""
+        cands = self.profile_candidates()
+        prev = {e["symbol"]: self.read_prev(c.profile_path(e["symbol"])) for e in cands}
+        prev = {s: d for s, d in prev.items() if isinstance(d, dict) and d.get("s") == s and pf.parse_as_of(d)}
+        todo = pf.plan([e["symbol"] for e in cands], prev, self.today)
+        cur = {e["symbol"]: e["currency"] for e in cands}
+        done, streak = set(), 0
+        for sym in todo:
+            if self.yahoo_dead():
+                self.profiles["deferred"] += len(todo) - len(done) - self.profiles["failed"] - self.profiles["kept"]
+                log("  ~ estadísticas: presupuesto de Yahoo agotado o Yahoo abandonado: se aplazan las que quedan (se conserva lo anterior)")
+                break
+            if streak >= pf.PROFILE_MAX_FAIL_STREAK:
+                self.profiles["deferred"] += len(todo) - len(done) - self.profiles["failed"] - self.profiles["kept"]
+                log("  ~ estadísticas: %d fallos seguidos: se aplazan las que quedan" % streak)
+                break
+            try:
+                prof, info = self.fetch_profile(sym)
+            except Exception as e:                                               # noqa: BLE001
+                log("  ! estadísticas de %s: %s" % (sym, type(e).__name__))
+                prof, info = {}, None
+            doc = pf.build_doc(sym, prof, info, self.today, cur[sym]) if info is not None else None
+            if doc is None:
+                streak += 1
+                self.profiles["failed"] += 1
+                continue
+            streak = 0
+            old = prev.get(sym)
+            if (old and old.get("quote_type", "EQUITY") == doc.get("quote_type", "EQUITY") and pf.n_fields(old) >= pf.PROFILE_MIN_KEEP_FIELDS
+                    and pf.n_fields(doc) < 0.5 * pf.n_fields(old)):
+                log("  ! estadísticas de %s: Yahoo devolvió %d campos (antes %d): se conserva el anterior" % (sym, pf.n_fields(doc), pf.n_fields(old)))
+                self.profiles["kept"] += 1
+                continue
+            self.emit(c.profile_path(sym), doc)
+            done.add(sym)
+            self.profiles["equity" if doc.get("quote_type", "EQUITY") == "EQUITY" else "other"] += 1
+        for sym in prev:
+            if sym not in done:
+                self.copy_prev(c.profile_path(sym))
+        log("  estadísticas (p.json): %d candidatas, %d tocaban; %d acciones y %d no acciones escritas, %d conservadas por venir peores, %d fallidas, "
+            "%d aplazadas; %d de antes sin cambios" % (len(cands), len(todo), self.profiles["equity"], self.profiles["other"], self.profiles["kept"],
+                                                       self.profiles["failed"], self.profiles["deferred"], len(set(prev) - done)))
+
     # -- Macro ---------------------------------------------------------------------------------------------------------------
     def fx_usd(self):
         out = {"USD": 1.0}
         for e in self.registry:
-            m = _FX_PAIR_RE.match(e["symbol"])
+            m = _FX_PAIR_RE.fullmatch(e["symbol"])
             lat = self.latest.get(e["symbol"])
             if not (m and e["unit"] == "rate" and lat and not lat.get("stale")):
                 continue
@@ -744,7 +1110,11 @@ class Run:
             as_of = lat["as_of"] if lat else (self.today.isoformat() if e["kind"] == "crypto" and e["symbol"].upper() in crypto else None)
             rows.append({"s": e["symbol"], "kind": e["kind"], "name": e["name"], "currency": e["currency"], "unit": e["unit"],
                          "tier": e["tier"], "as_of": as_of, "status": self.final_status(e)})
-        self.emit("index.json", {"schema": c.SCHEMA, "generated_at": self.generated_at, "symbols": rows})
+        doc = {"schema": c.SCHEMA, "generated_at": self.generated_at, "symbols": rows}
+        lists = c.index_lists(self.lists)              # solo listas completas, con fuente https y fecha (las valida el registro); sin listas, sin clave
+        if lists:
+            doc["lists"] = lists
+        self.emit_split("index", doc)
 
     def build_health(self, duration, http):
         cap = lambda l: sorted(set(l))[:40]                                  # noqa: E731
@@ -767,19 +1137,56 @@ class Run:
                                           for s, v in list(dropped.items())[:40]}},
             "symbols": self.state,
         }
-        self.emit("health.json", doc)
+        if self.isolated:                                                      # AT-04: aditivo; sin símbolos apartados, health.json es el de siempre
+            counts["isolated"] = len(self.isolated)
+            doc["problems"]["invalid_files"] = capd({rel: act for rels in self.isolated.values() for rel, act in rels.items()})
+        yh = yahoo_http_doc(getattr(self, "yahoo_http", None))
+        if yh is not None:                                                     # IMPL1 (P1 = A): aditivo, al final de `run`
+            doc["run"]["yahoo_http"] = yh
+        if self.crypto_history is not None:                                    # IMPL2: aditivo, clave nueva al final
+            doc["crypto_history"] = self.crypto_history
+        self.emit_split("health", doc)
+
+    def _digest(self, rel):
+        with open(os.path.join(self.out, *rel.split("/")), "rb") as f:
+            data = f.read()
+        return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
     def build_manifest(self):
+        """Manifiesto de formato 1 (`manifest.json`, el de siempre) y de formato 2 (`manifest-root.json` + `s/<SYM>/manifest.json`, aditivo). Los dos
+        describen los mismos ficheros de DATOS; ningún manifiesto se lista a sí mismo ni a los otros."""
         files = {}
         total = 0
         for rel in sorted(self.written):
-            p = os.path.join(self.out, *rel.split("/"))
-            with open(p, "rb") as f:
-                data = f.read()
-            files[rel] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-            total += len(data)
+            if c.classify_path(rel)[0] in c.MANIFEST_KINDS:
+                continue
+            files[rel] = self._digest(rel)
+            total += files[rel]["bytes"]
         self.emit("manifest.json", {"schema": c.SCHEMA, "generated_at": self.generated_at, "total_bytes": total, "files": files})
+        self.build_sharded_manifest(files, total)
         return total
+
+    def build_sharded_manifest(self, files, total):
+        """Formato 2. Un trozo por símbolo con ficheros, SIN generated_at (mismos ficheros => mismos bytes => misma huella en la raíz: el cliente solo pide
+        los trozos que cambiaron). La raíz lleva los ficheros globales y la huella (bytes + sha256) de cada trozo."""
+        glob, by_sym, hist = {}, {}, {}
+        for rel, v in files.items():                                       # `files` ya va ordenado por ruta: salida determinista
+            kind, sym, _y = c.classify_path(rel)
+            if kind == "crypto_hist":
+                hist[rel] = v                                                  # IMPL2: grupo propio, no va a `files` de la raíz
+                continue
+            (by_sym.setdefault(sym, {}) if sym else glob)[rel] = v
+        symbols = {}
+        for sym in sorted(by_sym):
+            rel = c.shard_path(sym)
+            self.emit(rel, {"schema": c.SCHEMA, "manifest_format": c.MANIFEST_FORMAT, "s": sym, "files": by_sym[sym]})
+            symbols[sym] = self._digest(rel)
+        root = {"schema": c.SCHEMA, "manifest_format": c.MANIFEST_FORMAT, "generated_at": self.generated_at, "total_bytes": total,
+                "files": glob, "symbols": symbols}
+        if hist:                                                               # IMPL2: `groups` aditivo; sin historial cripto, la raíz es la de antes
+            self.emit(c.CRYPTO_HIST_SHARD, {"schema": c.SCHEMA, "manifest_format": c.MANIFEST_FORMAT, "group": c.CRYPTO_HIST_GROUP, "files": hist})
+            root["groups"] = {c.CRYPTO_HIST_GROUP: self._digest(c.CRYPTO_HIST_SHARD)}
+        self.emit(c.MANIFEST_ROOT, root)
 
 
 _LINK_OK_RE = re.compile(r"^https?://[^\s<>\"'\x00-\x1f\x7f]{1,990}$", re.I)
@@ -790,7 +1197,7 @@ def clean_items(items):
     bloquear la publicación entera (el validador exige textos sin marcado)."""
     out = []
     for it in items:
-        if isinstance(it, dict) and isinstance(it.get("link"), str) and _LINK_OK_RE.match(it["link"]) and it.get("title"):
+        if isinstance(it, dict) and isinstance(it.get("link"), str) and _LINK_OK_RE.fullmatch(it["link"]) and it.get("title"):
             out.append(it)
     return out
 
@@ -826,19 +1233,29 @@ def _pct(v):
     return round(f, 2) if f is not None and abs(f) <= 1000 else None
 
 
-def normalize_coins(rows, today):
-    """Filas de CoinGecko /coins/markets (no fiables) -> monedas con campos validados. Descarta las que no pasan (id/símbolo/precio raros)."""
+# Revisión nov-2026 (F-01): el precio se publica redondeado a 8 decimales; por debajo de 5e-9 USD quedaría en 0.0, que el validador rechaza (price > 0) y
+# bloquearía TODO el sitio. Esas monedas se descartan (como las de precio <= 0) y se avisa en el log; no se publica 0.
+CRYPTO_MIN_PRICE = 5e-9
+
+
+def normalize_coins(rows, today, dropped=None):
+    """Filas de CoinGecko /coins/markets (no fiables) -> monedas con campos validados. Descarta las que no pasan (id/símbolo/precio raros).
+    `dropped` (lista opcional): ahí se añaden los ids de las descartadas por un precio que redondeado a 8 decimales sería 0."""
     out = []
     for r in rows:
         if not isinstance(r, dict):
             continue
         cid, sym = r.get("id"), r.get("symbol")
         price = _num(r.get("current_price"), None)
-        if not (isinstance(cid, str) and _COIN_ID_RE.match(cid) and isinstance(sym, str) and _COIN_SYM_RE.match(sym)
+        if not (isinstance(cid, str) and _COIN_ID_RE.fullmatch(cid) and isinstance(sym, str) and _COIN_SYM_RE.fullmatch(sym)
                 and price is not None and price > 0):
             continue
         name = fm._plain_text(r.get("name"), 60)
         if not name:
+            continue
+        if round(price, 8) <= 0:                                             # < CRYPTO_MIN_PRICE: publicarla sería un 0.0 (ver arriba)
+            if dropped is not None:
+                dropped.append(cid)
             continue
         rank = r.get("market_cap_rank")
         cap, vol = _num(r.get("market_cap"), None), _num(r.get("total_volume"), None)
@@ -876,20 +1293,26 @@ def build_calendar(today):
 
 
 # ------------------------------------------------------------------------------------------------------------------------------
-def generate(registry, out, prev=None, now=None, force_all=False):
+def generate(registry, out, prev=None, now=None, force_all=False, lists=None):
     """Genera el sitio v2 en `out`. Devuelve el Run (para los tests y el resumen)."""
     now = now or datetime.now(timezone.utc)
     if os.path.exists(out) and os.listdir(out):
         raise FileExistsError("--out debe estar vacío o no existir: no se borra nada")
     os.makedirs(out, exist_ok=True)
-    run = Run(registry, out, prev, now, force_all=force_all)
+    run = Run(registry, out, prev, now, force_all=force_all, lists=lists)
     t0 = time.monotonic()
     yf0 = fm._YF_REQS
-    with Counting() as http:
+    # fm.YahooHttpCount: peticiones HTTP REALES a Yahoo (FIXES_FETCH_FASE1, AX-10). Desde IMPL1 (P1 = A) también en health.json como run.yahoo_http.
+    with Counting() as http, fm.YahooHttpCount() as yhttp:
         run.run_symbols()
+        run.isolate_prices()
         run.build_crypto()
+        run.build_crypto_history()
         run.build_macro()
         run.build_news()
+        run.build_profiles()
+        run.isolate_files(("profile", "crypto_hist"))
+    run.yahoo_http = yhttp
     run.build_index()
     run.build_health(time.monotonic() - t0, http.by)
     run.yahoo_paced = fm._YF_REQS - yf0
@@ -905,18 +1328,26 @@ def main(argv=None):
     ap.add_argument("--force-all", action="store_true", help="refrescar todos los símbolos, sea cual sea su nivel")
     a = ap.parse_args(argv)
     try:
-        registry = c.load_registry(a.registry)
+        registry, lists = c.load_registry_doc(a.registry)
     except c.RegistryError as e:
         print("::error::registro inválido: %s" % str(e).replace("\n", " ")[:400])
         return 1
+    cache_dir = fm.configure_yf_cache()                   # AX-06: caché de zona horaria conservada entre runs por el workflow (si la da)
+    tz0 = fm.tz_cache_size(cache_dir)
     fm._DEADLINE = time.monotonic() + V2_YAHOO_BUDGET_SECONDS
     fm._HARD_DEADLINE = time.monotonic() + V2_HARD_BUDGET_SECONDS
     force = a.force_all or os.environ.get("FEED_V2_FORCE_ALL", "").lower() in ("1", "true", "yes")
-    run = generate(registry, a.out, a.prev if a.prev and os.path.isdir(a.prev) else None, force_all=force)
+    run = generate(registry, a.out, a.prev if a.prev and os.path.isdir(a.prev) else None, force_all=force, lists=lists)
     s = run.stats
     print("v2: %d en el registro, %d tocaban, %d actualizados, %d fallidos, %d aplazados, %d con descarga larga; %d peticiones a Yahoo (%d llamadas); "
           "%d bytes en total" % (len(registry), s["due"], s["updated"], s["failed"], s["deferred"], run.backfills, run.yahoo_paced,
                                  run.yahoo_calls, run.total_bytes))
+    yh = run.yahoo_http
+    tz1 = fm.tz_cache_size(cache_dir) if cache_dir else None
+    print("v2: Yahoo HTTP: %d peticiones reales (%s); %s" % (
+        yh.total, yh.summary(),
+        "caché de zona horaria: %d -> %s símbolos" % (tz0 or 0, tz1 if tz1 is not None else "?") if cache_dir
+        else "sin caché de zona horaria persistente"))
     return 0
 
 

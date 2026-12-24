@@ -328,4 +328,9 @@ def test_AU09_los_dos_pasos_de_descarga_del_workflow_pasan_la_variable():
     pasos = [s for j in wf["jobs"].values() for s in j.get("steps", []) if "site_download.py" in (s.get("run") or "")]
     assert len(pasos) == 2
     for s in pasos:
-        assert s["env"] == {"FEED_V2_INITIALIZED": "${{ vars.FEED_V2_INITIALIZED }}"}
+        env = dict(s["env"])
+        # REQUISITO CAMBIADO (ESCALA_V2, bloque 1): la descarga completa de `fetch` recibe también FEED_USE_CACHE (caché del sitio anterior); la de
+        # `publish` sigue sin ella.
+        if "--mode full" in s["run"]:
+            assert env.pop("FEED_USE_CACHE") == "${{ vars.FEED_USE_CACHE }}"
+        assert env == {"FEED_V2_INITIALIZED": "${{ vars.FEED_V2_INITIALIZED }}"}

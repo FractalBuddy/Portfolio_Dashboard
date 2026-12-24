@@ -5,11 +5,17 @@ name: Publish feed v2
 #
 # Activación (a mano, una vez): Settings -> Pages -> Source: GitHub Actions. Mientras no esté activada y la variable de repo FEED_V2_ENABLED no
 # valga `true`, el cron NO hace nada (los jobs se omiten); el lanzamiento manual (Run workflow) funciona siempre.
+#
+# Dos relojes (AU01-F1): el principal es un disparador EXTERNO que lanza workflow_dispatch cada ~60 min en horario de mercado; el cron de abajo es solo
+# RESPALDO (GitHub lo retrasa horas y se salta franjas). La puerta de frescura (job gate) evita repetir el trabajo si los dos coinciden.
+# Los jobs con secretos (y el despliegue) solo corren sobre refs/heads/main: un workflow_dispatch lanzado con otra rama no ejecuta código viejo con secretos.
 on:
   schedule:
-    # 4 veces al día (UTC), media hora después que update-data.yml (:17) para no coincidir en la misma IP de runner con Yahoo:
-    # 06:47, 11:47, 15:47, 21:47. Minuto «feo» a propósito (los cron en :00 son los que más retrasa GitHub).
-    - cron: '47 6,11,15,21 * * *'
+    # Respaldo (UTC), minuto «feo» :47 (los cron en :00/:30 son los que más retrasa GitHub; update-data.yml va a :17):
+    #   L-V: 07:47 (mañana europea, con el cierre de ayer), 13:47 (tarde europea / apertura de EE. UU.) y 21:47 (tras el cierre de EE. UU.).
+    #   Sábado y domingo: 09:47 y 18:47 (cripto, noticias; las bolsas están cerradas).
+    - cron: '47 7,13,21 * * 1-5'
+    - cron: '47 9,18 * * 0,6'
   workflow_dispatch:
     inputs:
       allow_regression:
@@ -20,8 +26,12 @@ on:
         description: 'Refrescar TODOS los símbolos (ignora los niveles hot/warm/cold). Cuesta ~una vez y media las peticiones a Yahoo de un run normal.'
         type: boolean
         default: false
+      force:
+        description: 'Trabajar aunque el feed publicado tenga menos de 40 min (salta la puerta de frescura del job gate).'
+        type: boolean
+        default: false
 
-# Los datos PROPIOS del dueño (NAV de iShares, facts y series en Supabase) ya NO se publican desde aquí: viven en personal-nav.yml (cada 30 min, lunes a viernes,
+# Los datos PROPIOS del dueño (NAV de iShares, facts y series en Supabase) ya NO se publican desde aquí: viven en personal-nav.yml (cada ~60 min, lunes a viernes,
 # concurrencia propia), que es el único escritor en Supabase.
 #
 # Por defecto NADA. Cada job pide solo lo que usa: `fetch` (código de terceros) lee el repo; `publish` (sin código de terceros) escribe en Pages.
@@ -34,8 +44,53 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  fetch:
+  # Puerta de frescura (AU01-F1): dos relojes lanzan este workflow (el disparador externo por workflow_dispatch y el cron de GitHub de respaldo). Si el
+  # manifest.json publicado tiene menos de 40 min y el run no es manual con force=true, skip=true y el resto de jobs se salta: el run termina en verde en
+  # segundos, sin pedir nada a Yahoo. FALLO CERRADO: manifest ausente, ilegible o con generated_at malformado o en el futuro => skip=false (se trabaja).
+  # Sin secretos ni permisos y solo biblioteca estándar (python3 -S): solo lee el manifest público de Pages.
+  gate:
     if: ${{ github.event_name != 'schedule' || vars.FEED_V2_ENABLED == 'true' }}
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      skip: ${{ steps.gate.outputs.skip }}
+    steps:
+      - name: Check out scripts only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Resolve published feed URL
+        env:
+          OVERRIDE: ${{ vars.FEED_V2_BASE_URL }}
+        run: |
+          if [ -n "$OVERRIDE" ]; then
+            base="$OVERRIDE"
+          else
+            owner=$(printf '%s' "${GITHUB_REPOSITORY%%/*}" | tr 'A-Z' 'a-z')
+            base="https://${owner}.github.io/${GITHUB_REPOSITORY#*/}/v2"
+          fi
+          case "$base" in
+            https://*) ;;
+            *) echo "::error::FEED_V2_BASE_URL debe empezar por https://"; exit 1 ;;
+          esac
+          echo "FEED_BASE=${base%/}" >> "$GITHUB_ENV"
+
+      - name: Freshness gate (stdlib only, no secrets)
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          FORCE: ${{ inputs.force }}
+        run: python3 -S scripts/freshness_gate.py --base-url "$FEED_BASE" --event "$EVENT" --force "$FORCE" --github-output
+
+  fetch:
+    needs: gate
+    # !cancelled() y comparación con 'true': si el job gate fallase (sin salida), se trabaja igualmente (fallo cerrado hacia «hacer el trabajo»).
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.gate.outputs.skip != 'true' && (github.event_name != 'schedule' || vars.FEED_V2_ENABLED == 'true') }}
     # Instala dependencias de terceros (yfinance...) y ejecuta su código: solo lectura y sin acceso a Pages. Su salida (el sitio) se trata como NO
     # fiable: la valida el job `publish`, que no ejecuta nada de terceros.
     permissions:
@@ -78,16 +133,72 @@ jobs:
       # Sitio publicado anteriormente COMPLETO (hay que volver a incluir los años cerrados en el artefacto de Pages) para el histórico incremental.
       # Solo un 404 en manifest.json es «primer run»; cualquier otro fallo (red, 5xx, sha256 distinto del manifiesto...) falla el job: no se publica a
       # ciegas (BE-06). Con la variable de repo FEED_V2_INITIALIZED=true (la pone el dueño cuando el sitio está completo) ni siquiera el 404 es primer run (AU-09).
+      # ESCALA_V2 (bloque 1): copia del sitio que desplegó el último run correcto, guardada por el job `cache-site` en dos partes (años cerrados por
+      # contenido; el resto por run). NO es de fiar: site_download.py acepta un fichero de la caché solo si su longitud y su sha256 coinciden con el
+      # manifiesto de referencia, y ante cualquier fallo repite la descarga entera desde Pages. Variable de repo FEED_USE_CACHE: vacía = sombra (baja todo
+      # de Pages y escribe en la línea `cache:` lo que habría hecho), true = usarla, false = ni restaurar ni guardar. Sin secretos ni permisos nuevos.
+      - name: Restore previous site cache (live)
+        if: ${{ vars.FEED_USE_CACHE != 'false' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/site-cache/live
+          key: feed2-site-live-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: feed2-site-live-v1-
+
+      - name: Restore previous site cache (closed years)
+        if: ${{ vars.FEED_USE_CACHE != 'false' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/site-cache/closed
+          key: feed2-site-closed-v1-restore-${{ github.run_id }}
+          restore-keys: feed2-site-closed-v1-
+
       - name: Download previous site (full)
         env:
           FEED_V2_INITIALIZED: ${{ vars.FEED_V2_INITIALIZED }}
-        run: python3 scripts/site_download.py --base-url "$FEED_BASE" --dest prev_site/v2 --mode full
+          FEED_USE_CACHE: ${{ vars.FEED_USE_CACHE }}
+        run: python3 scripts/site_download.py --base-url "$FEED_BASE" --dest prev_site/v2 --mode full --cache-dir "$RUNNER_TEMP/site-cache/live/v2" --cache-dir "$RUNNER_TEMP/site-cache/closed/v2"
+
+      # AX-06 (FIXES_FETCH_FASE1): caché de zona horaria de yfinance conservada entre runs. Sin ella yfinance pide `chart?range=1d` a Yahoo
+      # por cada símbolo y run solo para saber su zona horaria (+1 petición por símbolo, ningún dato). Se guarda SOLO tkr-tz.db (símbolo ->
+      # zona IANA de los símbolos públicos de este feed): nunca cookies.db ni isin-tkr.db. Clave por mes: el primer run de cada mes empieza de
+      # cero y refresca las zonas. Sin secretos ni permisos nuevos; si la caché falla, el run es el de siempre (continue-on-error).
+      - name: yfinance timezone cache key
+        id: tzkey
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore yfinance timezone cache
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/yf-cache/tkr-tz.db
+            ${{ runner.temp }}/yf-cache/tkr-tz.db-wal
+          key: yf-tz-v1-feed2-${{ steps.tzkey.outputs.month }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: yf-tz-v1-feed2-${{ steps.tzkey.outputs.month }}-
 
       - name: Build feed v2
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           FEED_V2_FORCE_ALL: ${{ inputs.force_all }}
+          YF_CACHE_DIR: ${{ runner.temp }}/yf-cache
         run: python scripts/feed_v2.py --registry registry.json --out site/v2 --prev prev_site/v2
+
+      - name: Save yfinance timezone cache
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/yf-cache/tkr-tz.db
+            ${{ runner.temp }}/yf-cache/tkr-tz.db-wal
+          key: yf-tz-v1-feed2-${{ steps.tzkey.outputs.month }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload site artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -99,6 +210,8 @@ jobs:
 
   publish:
     needs: fetch
+    # Explícito (no el success() implícito, que también mira a gate): publica si y solo si fetch terminó bien.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.fetch.result == 'success' }}
     # Único job con permisos de publicación. NO instala ni ejecuta paquetes de terceros: baja el artefacto, lo VALIDA con scripts/sanity_check_v2.py
     # (sacado del repo, no del artefacto) contra una descarga PROPIA del sitio publicado, y solo entonces lo despliega.
     permissions:
@@ -106,13 +219,13 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       generated_at: ${{ steps.meta.outputs.generated_at }}
       alerts: ${{ steps.alerts.outputs.alerts }}
-      page_url: ${{ steps.deployment.outputs.page_url }}
+      page_url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     steps:
       # Solo scripts/ y el registro, sin credenciales persistentes (el repo es público: no hace falta permiso de contents).
       - name: Check out scripts and registry only
@@ -191,13 +304,103 @@ jobs:
         with:
           path: site
 
+      # Reintento ÚNICO del despliegue (incidente 12-11: deploy-pages falló con «Fetching artifact metadata failed», error de la API de GitHub, y el run
+      # mandó /fail; «Re-run failed jobs» no sirve porque sube un 2.º artefacto `github-pages`). Se reintenta DENTRO del job, con el MISMO artefacto:
+      #   - la validación (Sanity-check) va antes y sin continue-on-error: si falla, el job para y nunca se llega a desplegar ni a reintentar;
+      #   - el 1.er deploy lleva continue-on-error; si falla, «Decide deploy retry» decide: fallo LENTO (> 120 s: el deploy llegó a crear y sondear un
+      #     despliegue, no es el fallo de metadatos/API) => se rinde y el job falla; Pages YA sirve este generated_at => no se vuelve a publicar;
+      #     si no, espera 30 s y pide UN reintento. El reintento es el último paso y sin continue-on-error: si falla, el job falla y el heartbeat manda /fail.
+      # Actions no deja leer el mensaje de error de un paso anterior: «solo ante el error de metadatos/API» se aproxima por posición (tras validar y
+      # subir) y por tiempo (fallo rápido). Ver auditorias/FIXES_FEED_REINTENTO_ESCALA.md.
+      - name: Mark deploy start
+        run: echo "DEPLOY_T0=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Deploy to GitHub Pages
         id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+      - name: Decide deploy retry
+        id: retry_gate
+        if: ${{ steps.deployment.outcome == 'failure' }}
+        env:
+          WANT: ${{ steps.meta.outputs.generated_at }}
+        run: |
+          t0=${DEPLOY_T0:-}
+          case "$t0" in
+            ''|*[!0-9]*) echo "::error::sin marca de inicio del despliegue: no se reintenta"; echo "decision=give-up" >> "$GITHUB_OUTPUT"; exit 1 ;;
+          esac
+          elapsed=$(( $(date +%s) - t0 ))
+          if [ "$elapsed" -gt 120 ]; then
+            echo "::error::el despliegue falló a los ${elapsed} s (> 120 s): no es el fallo rápido de metadatos del artefacto/API; no se reintenta"
+            echo "decision=give-up" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "::warning::el despliegue falló a los ${elapsed} s (fallo rápido, como «Fetching artifact metadata failed»): espera de 30 s y UN reintento con el mismo artefacto"
+          sleep 30
+          got=$(curl -fsS --max-time 20 "${FEED_BASE}/manifest.json?cb=$RANDOM" 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin).get("generated_at",""))' 2>/dev/null | tr -d '\r\n' | cut -c1-64 || true)
+          if [ -n "$WANT" ] && [ "$got" = "$WANT" ]; then
+            echo "::warning::Pages ya sirve este sitio ($WANT): el primer intento sí se publicó; no se vuelve a publicar"
+            echo "decision=served" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "decision=retry" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy to GitHub Pages (retry)
+        id: deployment_retry
+        if: ${{ steps.retry_gate.outputs.decision == 'retry' }}
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   # Comprobación informativa FUERA del camino crítico: Pages ya sirve el sitio nuevo. Pages cachea unos minutos; un desfase no es un fallo.
+
+  # ESCALA_V2 (bloque 1): guarda en la caché de Actions el sitio que `publish` acaba de validar y desplegar (el mismo artefacto), para que el próximo
+  # `fetch` no tenga que bajarlo entero de Pages. Solo tras un despliegue correcto; sin permisos ni secretos; si falla, el próximo run baja todo de Pages
+  # como siempre (continue-on-error). Nada de lo publicado depende de este job. FEED_USE_CACHE=false lo desactiva.
+  cache-site:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && vars.FEED_USE_CACHE != 'false' }}
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - name: Check out scripts only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Download site artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site-v2
+          path: site
+
+      - name: Split site for the cache
+        id: split
+        run: python3 -S scripts/site_cache.py prepare --site site/v2 --out "$RUNNER_TEMP/site-cache" --github-output
+
+      - name: Save previous site cache (live)
+        if: ${{ steps.split.outputs.ok == 'true' }}
+        timeout-minutes: 3
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/site-cache/live
+          key: feed2-site-live-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Save previous site cache (closed years)
+        if: ${{ steps.split.outputs.ok == 'true' && steps.split.outputs.closed_any == 'true' }}
+        timeout-minutes: 3
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/site-cache/closed
+          key: ${{ steps.split.outputs.closed_key }}
+
   verify:
     needs: publish
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.publish.result == 'success' }}
     continue-on-error: true
     permissions: {}
     runs-on: ubuntu-24.04
@@ -242,10 +445,12 @@ jobs:
           exit 0
 
   # Latido para Healthchecks.io: avisa si el workflow FALLA, se CANCELA, agota el timeout o deja de ejecutarse. La URL va en un secreto (el repo es
-  # público): HC_UPDATE_V2_URL si existe (check propio, recomendado) y, si no, HC_UPDATE_URL. Solo depende de fetch y publish.
+  # público): HC_UPDATE_V2_URL si existe (check propio, recomendado) y, si no, HC_UPDATE_URL. Depende de gate, fetch y publish.
+  # Salida por frescura (gate skip=true): NI ping OK NI /fail, sino un /log informativo (no cambia el estado del check ni reinicia su contador). El run
+  # que sí trabajó hace < 40 min ya mandó su OK o su /fail «degraded»; un OK aquí podría tapar ese aviso y un /fail sería falso.
   heartbeat:
-    needs: [fetch, publish]
-    if: ${{ always() && (github.event_name != 'schedule' || vars.FEED_V2_ENABLED == 'true') }}
+    needs: [gate, fetch, publish]
+    if: ${{ always() && github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || vars.FEED_V2_ENABLED == 'true') }}
     permissions: {}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -253,6 +458,7 @@ jobs:
       - name: Ping Healthchecks.io
         env:
           HC: ${{ secrets.HC_UPDATE_V2_URL || secrets.HC_UPDATE_URL }}
+          SKIP: ${{ needs.gate.outputs.skip }}
           FETCH: ${{ needs.fetch.result }}
           PUBLISH: ${{ needs.publish.result }}
           ALERTS: ${{ needs.publish.outputs.alerts }}
@@ -276,6 +482,10 @@ jobs:
             exit 0
           fi
           HC="${HC%/}"
+          if [ "${SKIP:-}" = "true" ]; then
+            curl -fsS -m 10 --retry 3 --retry-all-errors --data-raw "fresh-skip: feed publicado hace menos de 40 min, run sin trabajo" "$HC/log" >/dev/null || echo "::warning::no se pudo enviar el /log a Healthchecks"
+            exit 0
+          fi
           if [ "$FETCH" = "success" ] && [ "$PUBLISH" = "success" ]; then
             if [ -n "${ALERTS:-}" ]; then
               # Publicado, pero con datos degradados: Healthchecks lo marca como caído con el motivo (el siguiente run limpio lo recupera).

@@ -1,37 +1,47 @@
 """Guardia de privacidad compartida por los tests (el repo es PÚBLICO).
 
-Tras el cierre del corte ya no hay listas del dueño en el código, así que los tests que antes las leían de `fetch_market_data`
-(`YOUR_FUNDS`, `CRYPTO_WATCHLIST`) comprueban ahora contra HUELLAS (sha256 del texto en minúsculas): el valor no se repite aquí.
+Lista privada del dueño (proxies de sus fondos y su lista cripto idiosincrática): NO está en el repo, ni en claro ni como huella. Hasta la revisión de
+nov-2026 (R-01) aquí había huellas sha256 SIN sal de esos textos; al ser textos muy cortos se revertían por diccionario, así que se retiraron. Ahora la lista
+se lee en ejecución de la variable de entorno PRIVATE_DENYLIST (en CI, el secreto del mismo nombre; en local, una variable de entorno) y, si no está, la
+comprobación sale NO EJECUTADO (tests/test_privacidad_lista_privada.py), nunca aprobada.
 """
 import hashlib
+import os
+import pathlib
 import re
 
-# sha256 de: proxies EUR de los fondos del dueño y palabras de la lista cripto idiosincrática (las grandes y genéricas no cuentan).
-PROXY_HASHES = frozenset({
-    "611ae0ee18d4697d54281d404aa31e668a57c613960a88c494cbd834e7967410",
-    "a0836648fe6466613a186d668943a60750e73d4d43f5d1b01bb6b53c4fe5965e",
-})
-CRYPTO_HASHES = frozenset({
-    "9bb840df7f699d6547f49fd6f9ed17b2d9dd34148f0b01e798d7c51da897ea1a",
-    "c13aa4e200ae5d168af4f7469b26e164963e0ffb9d3c0a3698c304f0693ae254",
-    "a0c7f3081f6a44603fa63d0ebb5e3d979aea85c240d649832539c4056d503b15",
-    "afefb91b38561ce4c5ed9f03d31ba2e93d8d878f6d2817a2851641fbdd290343",
-    "2b81a0696f5bae30162c46892aee6dbec43a5c71d887cd9518a2a2ba015c7073",
-    "0b391db142bb2de896d9e4ba3a7e8a720ef02136d275ef46fb5b157c3fe96a66",
-})
-
+DENYLIST_ENV = "PRIVATE_DENYLIST"
 _TOKEN = re.compile(r"[A-Za-z0-9.^=\-]+")
+_SKIP_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".ruff_cache", "node_modules", ".venv"})
+_SKIP_SUFFIXES = frozenset({".pyc", ".png", ".ico", ".zip", ".gz"})
 
 
-def _h(s):
-    return hashlib.sha256(s.lower().encode("utf-8")).hexdigest()
+def load_denylist(env=None):
+    """frozenset de entradas normalizadas (minúsculas, espacios simples) de PRIVATE_DENYLIST, o None si no hay lista. Nunca imprime nada."""
+    env = os.environ if env is None else env
+    raw = env.get(DENYLIST_ENV) or ""
+    items = frozenset(" ".join(x.lower().split()) for x in re.split(r"[,;\n]", raw)) - {""}
+    return items or None
 
 
-def hits(text, hashes):
-    """Palabras (o pares de palabras) de `text` cuya huella está en `hashes`. Solo devuelve la huella, nunca el texto."""
+def _candidates(text):
     toks = [t.strip(".-").lower() for t in _TOKEN.findall(text)]
-    cand = set(toks) | {a + " " + b for a, b in zip(toks, toks[1:])}
-    return sorted(h for h in map(_h, cand) if h in hashes)
+    return set(toks) | {a + " " + b for a, b in zip(toks, toks[1:])}
+
+
+def denylist_hits(text, denylist):
+    """Cuántas palabras (o pares de palabras seguidas) distintas de `text` están en la lista. Devuelve un número, nunca el texto."""
+    return len(_candidates(text) & denylist) if denylist else 0
+
+
+def tree_files(root):
+    """Ficheros del árbol de trabajo (lo versionado y lo que haya sin versionar), sin cachés ni binarios."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
+        for fn in filenames:
+            p = pathlib.Path(dirpath) / fn
+            if p.suffix not in _SKIP_SUFFIXES:
+                yield p
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------
@@ -67,3 +77,73 @@ def isin_leaks(text):
 
 def product_id_leaks(text):
     return sum(1 for m in PRODUCT_ID.finditer(text) if m.group(1) not in IDS_FICHA_PERMITIDOS)
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# R-06 (revisión nov-2026): ISIN de CUALQUIER país, no solo irlandeses. Para no dar falsos positivos con cualquier texto de 12 caracteres en mayúsculas,
+# solo cuenta si el dígito de control (ISO 6166) es válido y el texto no va pegado a letras, dígitos o «_» (la regla IE de arriba sigue sin anclar y sin
+# exigir dígito de control: es más estricta para los fondos irlandeses, que son los del dueño). Excepciones:
+#   * los sintéticos válidos de los tests (SINTETICOS_VALIDOS) y el país ficticio «ZZ» (código de usuario en ISO 3166: ningún ISIN real lo lleva);
+#   * los 4 ejemplos públicos de la propia norma (empresas cotizadas, no fondos), que usan los tests del dígito de control;
+#   * la lista genérica pública (config/fund_probe_isins_generic.json), que el llamador pasa en `permitidos`.
+# ---------------------------------------------------------------------------------------------------------------------------------
+ISIN_ANY = re.compile(r"(?<![A-Za-z0-9_])[A-Z]{2}[A-Z0-9]{9}[0-9](?![A-Za-z0-9_])")
+PAIS_FICTICIO = "ZZ"
+EJEMPLOS_NORMA = frozenset({"US0378331005", "AU0000XVGZA3", "GB0002634946", "DE000BAY0017"})
+
+
+def isin_valid(isin):
+    return len(isin) == 12 and isin_check_digit(isin[:11]) == int(isin[11])
+
+
+def isin_any_leaks(text, permitidos=frozenset()):
+    """Textos con forma de ISIN de cualquier país y dígito de control válido que no son excepción. Devuelve cuántos son, nunca su valor."""
+    ok = SINTETICOS_VALIDOS | EJEMPLOS_NORMA | frozenset(permitidos)
+    return sum(1 for m in ISIN_ANY.finditer(text)
+               if not m.group(0).startswith(PAIS_FICTICIO) and m.group(0) not in ok and isin_valid(m.group(0)))
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# R-06: formas de secreto (URL de Supabase y de Healthchecks con clave, claves de Supabase, JWT, tokens de GitHub) en TODO el árbol, no solo en los
+# workflows. Devuelve QUÉ forma aparece, nunca el valor.
+# ---------------------------------------------------------------------------------------------------------------------------------
+SECRET_SHAPES = (
+    (re.compile(r"[a-z0-9]{20}\.supabase\.(?:co|in)"), "URL de proyecto de Supabase"),
+    (re.compile(r"hc-ping\.com/[0-9a-f]{8}-[0-9a-f]{4}-"), "URL de Healthchecks con clave"),
+    (re.compile(r"hc-ping\.com/[A-Za-z0-9_-]{16,}"), "URL de Healthchecks con clave"),
+    (re.compile(r"sb_(?:publishable|secret)_[A-Za-z0-9_-]{8,}"), "clave de Supabase"),
+    (re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), "JWT"),
+    (re.compile(r"\b(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}"), "token de GitHub"),
+)
+
+
+def secret_shape_leaks(text):
+    return sorted({why for rx, why in SECRET_SHAPES if rx.search(text)})
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Símbolos Morningstar/Yahoo `0P` + 8 caracteres (F1 «sombra» NAV Yahoo): identifican un fondo igual que su ISIN, así que el árbol solo puede llevar:
+#   * los 7 de la lista FIJA y pública de la sonda de retraso (config/fund_lag_tickers.json), congelados por HUELLA (sha256 de los 10 primeros caracteres):
+#     no se repiten aquí y uno nuevo en esa lista hace fallar el guardia hasta que alguien lo revise a propósito;
+#   * los inventados de los tests (no existen como instrumento).
+# ---------------------------------------------------------------------------------------------------------------------------------
+ZERO_P_WINDOW = re.compile(r"0P[0-9A-Z]{8}")                  # sin anclar: también caza un símbolo pegado a otros caracteres (o con su sufijo .F)
+ZERO_P_FIJOS_SHA256 = frozenset({
+    "83549c3152eee82401415503236558999485d7bdb97fb5a8f3b16e9faae02ff3",
+    "1a05463acfb343a76bc5764eff5c6a685e3a90fd1d7eebf43853389d3229b14a",
+    "eca9d83ddc24115a4cadc2499f26ee7b498c1d0ba92a04942108854de92dd95c",
+    "d5127657398725ec85c07bb515552bea46008bed9fa745eea495f2f1a1fc1b4b",
+    "ae11f18baeeafba79ed6d54b305df997d08fc0c03216ecfc44384a80f88d5255",
+    "d74af3d6fdffcf5bd760c7390ba3dba276d442fa3bc6a0ea89d7abec845bf307",
+    "a228bffc11e10ac7e3217cece1d8865891803c1d1a020605a4f011fd43fc433b",
+})
+ZERO_P_SINTETICOS = frozenset({
+    "0P00000AAA", "0P0ALPHA01", "0P0ALPHA02", "0P0BETA001", "0P0GAMMA01", "0P0SECRET9", "0P0PRIVATE",        # tests de la sonda de fondos
+    "0PFAKE0001", "0PFAKE0002", "0PFAKE0003", "0PFAKE0004", "0PFAKE0005", "0PCANARY01",                       # tests de la sombra NAV Yahoo
+})
+
+
+def zero_p_leaks(text):
+    """Ventanas `0P` + 8 que no son ni de la lista fija (por huella) ni inventadas. Devuelve cuántas son, nunca su valor."""
+    return sum(1 for m in ZERO_P_WINDOW.finditer(text)
+               if m.group(0) not in ZERO_P_SINTETICOS and hashlib.sha256(m.group(0).encode("utf-8")).hexdigest() not in ZERO_P_FIJOS_SHA256)

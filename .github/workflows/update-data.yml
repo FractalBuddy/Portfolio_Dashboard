@@ -68,11 +68,42 @@ jobs:
                  echo '{}' > prev.json; echo "EXPECT_PREV=true" >> "$GITHUB_ENV" ;;
           esac
 
+      # AX-06 (FIXES_FETCH_FASE1): caché de zona horaria de yfinance conservada entre runs. Sin ella yfinance pide `chart?range=1d` a Yahoo
+      # por cada símbolo y run solo para saber su zona horaria (+1 petición por símbolo, ningún dato). Se guarda SOLO tkr-tz.db (símbolo ->
+      # zona IANA de los símbolos públicos de este feed): nunca cookies.db ni isin-tkr.db. Clave por mes: el primer run de cada mes empieza de
+      # cero y refresca las zonas. Sin secretos ni permisos nuevos; si la caché falla, el run es el de siempre (continue-on-error).
+      - name: yfinance timezone cache key
+        id: tzkey
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore yfinance timezone cache
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/yf-cache/tkr-tz.db
+            ${{ runner.temp }}/yf-cache/tkr-tz.db-wal
+          key: yf-tz-v1-feed1-${{ steps.tzkey.outputs.month }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: yf-tz-v1-feed1-${{ steps.tzkey.outputs.month }}-
+
       - name: Fetch market data
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           PREV_FEED_PATH: prev.json
+          YF_CACHE_DIR: ${{ runner.temp }}/yf-cache
         run: python scripts/fetch_market_data.py
+
+      - name: Save yfinance timezone cache
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/yf-cache/tkr-tz.db
+            ${{ runner.temp }}/yf-cache/tkr-tz.db-wal
+          key: yf-tz-v1-feed1-${{ steps.tzkey.outputs.month }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload feed artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -96,6 +127,7 @@ jobs:
     outputs:
       generated_at: ${{ steps.meta.outputs.generated_at }}
       alerts: ${{ steps.alerts.outputs.alerts }}
+      info: ${{ steps.info.outputs.info }}
     steps:
       # Solo scripts/, sin credenciales persistentes en .git/config (el push de más abajo usa el token explícitamente).
       - name: Check out scripts/ only
@@ -131,7 +163,7 @@ jobs:
           FRED_KEY_SET: ${{ secrets.FRED_API_KEY != '' }}
           SANITY_ALLOW_REGRESSION: ${{ inputs.allow_regression }}
           EXPECT_PREV: ${{ env.EXPECT_PREV }}
-        run: python3 scripts/sanity_check.py --data feed/data.json --meta feed/meta.json --prev prev.json --alerts-out "$RUNNER_TEMP/alerts.txt"
+        run: python3 scripts/sanity_check.py --data feed/data.json --meta feed/meta.json --prev prev.json --alerts-out "$RUNNER_TEMP/alerts.txt" --info-out "$RUNNER_TEMP/info.txt"
 
       # Avisos que merecen que el dueño se entere (Yahoo degradado: precios antiguos varios días, fundamentales sin refrescar, tabla de
       # valoración caída, NAV de iShares perdido, FRED atascado...). El feed SÍ se publica (los datos buenos siguen siendo los mejores
@@ -146,6 +178,16 @@ jobs:
             echo "::warning::DATOS DEGRADADOS (se publica igualmente): $a"
             { echo "### ⚠️ Datos degradados"; echo; echo "$a" | sed 's/ | /\n- /g; s/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # Avisos informativos (D-03: p. ej. la tabla de valoración faltó en un run pero se publican las cifras frescas de `info`): no son un
+      # fallo; el heartbeat los manda a Healthchecks como /log (queda constancia, sin cambiar el estado del check ni mandar correo).
+      - name: Collect info
+        id: info
+        run: |
+          i=""
+          if [ -f "$RUNNER_TEMP/info.txt" ]; then i=$(tr -d '\r\n' < "$RUNNER_TEMP/info.txt" | cut -c1-900); fi
+          echo "info=$i" >> "$GITHUB_OUTPUT"
+          if [ -n "$i" ]; then echo "::notice::Informativo (sin correo): $i"; fi
 
       # generated_at (ya validado: coincide en data.json y meta.json) se pasa a verify-cdn como salida del job.
       - name: Read generated_at
@@ -262,6 +304,7 @@ jobs:
           FETCH: ${{ needs.fetch.result }}
           PUBLISH: ${{ needs.publish.result }}
           ALERTS: ${{ needs.publish.outputs.alerts }}
+          INFO: ${{ needs.publish.outputs.info }}
         run: |
           # Secreto de Healthchecks: se limpia (espacios, tabuladores, \r, \n, comillas o acentos graves envolventes: sobras típicas de copiar y pegar) y debe ser una
           # URL https://hc-ping.com/...; si no lo es, aviso SIN el valor y se sigue sin llamar a curl (un secreto raro nunca se pasa a curl).
@@ -283,6 +326,10 @@ jobs:
           fi
           HC="${HC%/}"
           if [ "$FETCH" = "success" ] && [ "$PUBLISH" = "success" ]; then
+            if [ -n "${INFO:-}" ]; then
+              # Informativo (D-03): /log no cambia el estado del check. Si falla, solo se avisa: nunca tumba el latido.
+              curl -fsS -m 10 --retry 3 --retry-all-errors --data-raw "info: ${INFO}" "$HC/log" >/dev/null || echo "::warning::no se pudo enviar el aviso informativo a Healthchecks (/log)"
+            fi
             if [ -n "${ALERTS:-}" ]; then
               # Publicado, pero con datos degradados: Healthchecks lo marca como caído con el motivo (el siguiente run limpio lo recupera).
               curl -fsS -m 10 --retry 5 --retry-all-errors --data-raw "degraded: ${ALERTS}" "$HC/fail" >/dev/null

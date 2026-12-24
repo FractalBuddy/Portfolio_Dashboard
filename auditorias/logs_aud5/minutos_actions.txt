@@ -1,0 +1,15 @@
+Fuente: API de Actions del repo (runs y jobs), ventana 2026-11-29 00:03:24 -> 2026-12-13 22:41:27 (14.9 días). Minutos facturables = suma por job redondeada al minuto.
+workflow                          runs  jobs min_reales  min_fact   fact/mes
+Update market data                  26   104       114       193        387
+Publish feed v2                     22   110        71       151        303
+CI                                  15    15        84        91        183
+Personal full                       22    22        13        22         44
+Fund lag (retraso de los fondos 0P en Yahoo)    14    24         6        14         28
+Personal NAV                        11    11         5        11         22
+Supabase keepalive                   5     5         0         5         10
+Valuation probe (sonda de valoración P/E, EV, capitalización; no publica)     1     1         2         2          4
+Keepalive                            2     2         0         2          4
+pip in /. - Update #1742456887       1     1         1         2          4
+Symbol probe (sonda de símbolos del registro, no publica)     2     2         1         2          4
+github_actions in /. - Update #1742456895     1     1         1         1          2
+TOTAL facturable en la ventana: 496 -> 996 min/mes (30 días). Repo público: gratis. Si fuera privado (Free, 2.000 min/mes): 50 %.

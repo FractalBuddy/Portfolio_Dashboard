@@ -1,0 +1,33 @@
+### mutante: hide_exceptions no se restaura (sin finally)
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_hide_exceptions_se_restaura_aunque_falle
+1 failed, 112 passed, 15 errors in 4.54s
+### mutante: sin hide_exceptions=False (excepciones tragadas como antes)
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[html_200-excepci\xf3n:JSONDecodeError]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[timeout-excepci\xf3n:TimeoutError]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[429-excepci\xf3n:YFRateLimitError]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_hide_exceptions_se_restaura_aunque_falle
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_si_la_primera_tabla_lanza
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_resumen_de_run - Assertion...
+6 failed, 107 passed in 21.54s
+### mutante: diagnóstico en cada símbolo (sin la bandera de una vez por run)
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_una_vez_por_run_sin_valores_ni_peticion_extra
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_de_un_401_con_cuerpo_json
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_si_la_primera_tabla_lanza
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_con_cuerpo_no_json_lee_la_cache
+4 failed, 109 passed in 4.42s
+### mutante: diagnóstico lee la caché con params distintos (petición extra)
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_una_vez_por_run_sin_valores_ni_peticion_extra
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_con_cuerpo_no_json_lee_la_cache
+2 failed, 111 passed in 4.44s
+### mutante: diagnóstico imprime el cuerpo
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[crumb_401_json-vac\xeda]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[html_200-excepci\xf3n:JSONDecodeError]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_una_vez_por_run_sin_valores_ni_peticion_extra
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_de_un_401_con_cuerpo_json
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_con_cuerpo_no_json_lee_la_cache
+5 failed, 108 passed in 4.38s
+### mutante: motivo sin Market Cap y sin núcleo confundidos
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[sin_marketcap_200-sin Market Cap]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_motivos_son_clase_cerrada
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_resumen_de_run - Assertion...
+3 failed, 110 passed in 4.42s

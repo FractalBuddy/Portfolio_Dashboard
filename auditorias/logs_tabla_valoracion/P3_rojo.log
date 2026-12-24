@@ -1,0 +1,17 @@
+FAILED tests/test_tabla_valoracion_D03.py::test_caso_sano_sin_aviso_de_ningun_tipo
+FAILED tests/test_tabla_valoracion_D03.py::test_caso_perfiles_reutilizados_avisa_por_correo_con_lo_medido
+FAILED tests/test_tabla_valoracion_D03.py::test_caso_fresco_con_tabla_vacia_un_run_es_solo_informativo
+FAILED tests/test_tabla_valoracion_D03.py::test_caso_dos_runs_seguidos_con_tabla_baja_avisa_por_correo
+FAILED tests/test_tabla_valoracion_D03.py::test_umbral_del_60_por_ciento_sobre_frescos
+FAILED tests/test_tabla_valoracion_D03.py::test_faltan_perfiles_parcialmente_tambien_es_correo
+FAILED tests/test_tabla_valoracion_D03.py::test_campos_raros_no_rompen_ni_avisan
+FAILED tests/test_tabla_valoracion_D03.py::test_esquema_admite_fresh_y_reused_y_nada_mas
+FAILED tests/test_tabla_valoracion_D03.py::test_main_info_va_a_info_out_y_no_a_alerts_out
+9 failed in 0.99s
+### rojo: workflow de main (sin --info-out / Collect info / /log)
+FAILED tests/test_tabla_valoracion_D03.py::test_wf_sanity_check_escribe_info_out_y_el_job_lo_publica
+FAILED tests/test_tabla_valoracion_D03.py::test_wf_info_con_run_sano_manda_log_y_luego_ok_sin_fail
+FAILED tests/test_tabla_valoracion_D03.py::test_wf_info_y_alerta_manda_log_y_fail
+FAILED tests/test_tabla_valoracion_D03.py::test_wf_fallo_del_log_no_tumba_el_latido
+FAILED tests/test_tabla_valoracion_D03.py::test_wf_collect_info - KeyError: '...
+5 failed, 2 passed, 10 deselected in 0.58s

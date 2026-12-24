@@ -1,0 +1,25 @@
+E         
+E       assert [] == ['  tabla: 1/...cepciones 1)']
+E         
+E         Right contains one more item: '  tabla: 1/5 (vacías 1, sin cap 1, sin núcleo 1, excepciones 1)'
+E         Use -v to get more diff
+
+tests/test_tabla_valoracion_D01.py:149: AssertionError
+------------------------------ Captured log call -------------------------------
+ERROR    yfinance:quote.py:769 Failed to fetch valuation measures:
+=========================== short test summary info ============================
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[vacio_200-vac\xeda]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[crumb_401_json-vac\xeda]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[sin_marketcap_200-sin Market Cap]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[sin_nucleo_200-sin medida n\xfacleo]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[html_200-excepci\xf3n:JSONDecodeError]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[timeout-excepci\xf3n:TimeoutError]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_una_linea_por_simbolo_con_el_motivo[429-excepci\xf3n:YFRateLimitError]
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_motivos_son_clase_cerrada
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_hide_exceptions_se_restaura_aunque_falle
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_una_vez_por_run_sin_valores_ni_peticion_extra
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_de_un_401_con_cuerpo_json
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_si_la_primera_tabla_lanza
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_diagnostico_con_cuerpo_no_json_lee_la_cache
+FAILED tests/test_tabla_valoracion_D01.py::test_P1_resumen_de_run - Assertion...
+14 failed, 1 passed in 0.47s

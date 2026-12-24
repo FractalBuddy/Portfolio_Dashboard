@@ -1,0 +1,22 @@
+ficheros revisados: 20
+   auditorias/FIXES_VALORACION_DESDE_INFO.md
+   auditorias/logs_valoracion_desde_info/P1_rojo.log
+   auditorias/logs_valoracion_desde_info/P2D_contra_main.log
+   auditorias/logs_valoracion_desde_info/P2_rojo.log
+   auditorias/logs_valoracion_desde_info/P3_rojo.log
+   auditorias/logs_valoracion_desde_info/barrido_privacidad.log
+   auditorias/logs_valoracion_desde_info/ejemplo_log_offline.txt
+   auditorias/logs_valoracion_desde_info/mutantes.log
+   auditorias/logs_valoracion_desde_info/mutar.py
+   auditorias/logs_valoracion_desde_info/nuevos_contra_main.log
+   auditorias/logs_valoracion_desde_info/pytest_base_main.log
+   auditorias/logs_valoracion_desde_info/pytest_completo_rama.log
+   auditorias/logs_valoracion_desde_info/ruff.log
+   scripts/fetch_market_data.py
+   scripts/sanity_check.py
+   tests/test_fetch_market_data.py
+   tests/test_tabla_sin_marketcap.py
+   tests/test_tabla_valoracion_D01.py
+   tests/test_valoracion_desde_info.py
+   tests/yf_tabla_fakes.py
+hallazgos: 0

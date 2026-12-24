@@ -79,8 +79,39 @@ def default_coins(n=30):
              "price_change_percentage_7d_in_currency": -2.5, "last_updated": "2026-10-26T11:58:00.000Z"} for i in range(n)]
 
 
+def fake_chart(cid, days=365, end=NOW):
+    """/coins/{id}/market_chart falso (IMPL2): un precio a las 00:00 UTC de cada uno de los últimos `days` días + el de «ahora», función del id y la fecha."""
+    import zlib as _z
+    base = 1 + _z.crc32(cid.encode()) % 500
+    t0 = datetime(end.year, end.month, end.day, tzinfo=timezone.utc)
+    pts = [[int((t0 - timedelta(days=k)).timestamp() * 1000), round(base * (1 + 0.2 * math.sin((t0 - timedelta(days=k)).toordinal() / 23)), 6)]
+           for k in range(days, -1, -1)]
+    return pts + [[int(end.timestamp() * 1000), pts[-1][1]]]
+
+
 def install_world(monkeypatch):
+    import crypto_history as ch
     w = World()
+    w.chart_calls = []
+
+    def chart(cid, days=365):
+        w.chart_calls.append(cid)
+        return fake_chart(cid, days)
+    monkeypatch.setattr(ch, "fetch_market_chart", chart)                    # IMPL2: relleno del historial cripto (sin red)
+    w.infos = {}                                                             # IMPL2, bloque 3: símbolo -> `info` de Yahoo (falso); sin él, el perfil falla
+    w.profile_calls = []
+
+    def stock_profile(sym):
+        """fm.fetch_stock_profile falso: llama a fm.parse_stock_profile con el `info` (como la real) y devuelve sus marcas de valoración."""
+        w.profile_calls.append(sym)
+        info = w.infos.get(sym)
+        if callable(info):
+            info = info()
+        if info is None:
+            return {}
+        prof = fm.parse_stock_profile(info)
+        return dict(prof, _valuation=False, _valuation_source="info") if prof else {}
+    monkeypatch.setattr(fm, "fetch_stock_profile", stock_profile)
     monkeypatch.setattr(fm, "yf_history", w)
     monkeypatch.setattr(fm, "_DEADLINE", 1e12)
     monkeypatch.setattr(fm, "_HARD_DEADLINE", 1e12)

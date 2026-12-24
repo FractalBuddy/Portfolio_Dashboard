@@ -1,0 +1,18 @@
+### Hallazgo PREEXISTENTE (no corregido en esta rama): tabla con capitalización pero sin medida núcleo (solo P/S, P/B)
+### -> `val` no vacío -> se salta la comprobación EV/cap del EV de info -> se publica el EV de info aunque no sea creíble.
+### info sintética: marketCap 2.318e12, enterpriseValue 54.8x, enterpriseToEbitda 900; tabla = escenario sin_nucleo_200 (fakes)
+
+### rama (HEAD 337c0dc)
+sin_nucleo_200 EV publicado: True ev_ebitda: 900.0
+  ! tabla de valoración SYN: vacía / vacía: se usan las cifras de info
+  ! SYN: sin tabla de valoración y el EV de info (54.8x la capitalización) no es creíble: no se publica EV ni EV/EBITDA
+vacio_200 EV publicado: False ev_ebitda: None
+
+### main (6d61e4a), mismo guion con los fakes de esta rama copiados
+  ~ SYN: capitalización de info (2,318,000,000,000) != tabla de valoración (2,010,000,000,000): se usa la tabla
+main sin_nucleo_200 EV publicado: True ev_ebitda: 900.0
+
+### Guion (ejecutado desde tests/ con sys.path ['.', '../scripts']):
+# fm.time.sleep = lambda *_: None; fm._VAL_DIAG_DONE = True
+# F.instalar(MP(), fm, [esc], info); p = fm.fetch_stock_profile("SYN")
+# print(esc, "EV publicado:", "enterprise_value" in p, "ev_ebitda:", p.get("ev_ebitda"))

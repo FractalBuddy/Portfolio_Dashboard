@@ -30,11 +30,15 @@ def row(**kw):
 
 # ------------------------------------------------------------------ el registro del repo
 def test_el_registro_del_repo_es_valido_y_del_tamano_previsto(reg):
-    assert 150 <= len(reg) <= 250
+    # REQUISITO CAMBIADO (universo top 50, auditorias/FIXES_UNIVERSO_TOP50.md): el techo era 250 y todo `active`. El universo crece añadiendo filas
+    # (techo real: c.MAX_REGISTRY_SYMBOLS) y una fila nueva entra `dormant` hasta pasar la sonda (docs/AMPLIAR_UNIVERSO.md). `invalid`/`delisted`
+    # siguen sin poder estar aquí: el estado automático vive en health.json.
+    assert 150 <= len(reg) <= c.MAX_REGISTRY_SYMBOLS
     assert {r["kind"] for r in reg} == {"yahoo", "crypto"}
     tiers = {t: sum(1 for r in reg if r["tier"] == t) for t in c.TIERS}
     assert all(tiers[t] > 0 for t in c.TIERS) and tiers["hot"] < tiers["warm"]       # hot = lo que se refresca 4 veces al día: pocos
-    assert all(r["status"] == "active" and r["fail_streak"] == 0 for r in reg)       # el estado en marcha vive en health.json, no aquí
+    assert all(r["status"] in ("active", "dormant") and r["fail_streak"] == 0 for r in reg)   # el estado en marcha vive en health.json, no aquí
+    assert sum(r["status"] == "active" for r in reg) >= 150
 
 
 def test_todos_los_simbolos_son_validos_y_unicos(reg):
@@ -54,15 +58,13 @@ def test_las_unidades_son_coherentes_con_la_divisa(reg):
 
 
 def test_el_registro_publico_no_lleva_nada_del_dueno(reg):
-    """Sin ISIN, sin los proxies de sus fondos clase S y sin la lista cripto idiosincrática. Tras el cierre del corte ya no hay listas del dueño en
-    el código: se comprueba contra huellas (tests/privacy_guard.py), así que este test no contiene ningún dato del dueño."""
+    """Sin ISIN, sin fondos clase S y sin acciones de nicho del universo v1. Los proxies de sus fondos y la lista cripto idiosincrática los comprueba
+    tests/test_privacidad_lista_privada.py en todo el árbol (registry.json incluido) con la lista del secreto PRIVATE_DENYLIST (R-01: las huellas sin sal
+    que se usaban aquí se revertían por diccionario y se retiraron); este test no contiene ningún dato del dueño."""
     import fetch_market_data as fm
-    from privacy_guard import CRYPTO_HASHES, PROXY_HASHES, hits
     text = REGISTRY.read_text(encoding="utf-8")
     assert not re.search(r"\b[A-Z]{2}[A-Z0-9]{9}[0-9]\b", text), "hay algo con forma de ISIN"
-    assert "Class S" not in text and not hits(text, PROXY_HASHES), "proxy o fondo clase S del dueño en el registro"
-    words = " ".join(r["name"] + " " + r["symbol"] for r in reg)
-    assert not hits(words, CRYPTO_HASHES), "cripto idiosincrática en el registro público"
+    assert "Class S" not in text, "fondo clase S del dueño en el registro"
     # acciones de nicho del universo v1 (la tanda «Explore» fotónica y las dos últimas, small caps): fuera del registro público
     niche = {s for s, _ in fm.STOCKS[10:15] + fm.STOCKS[-2:]}
     in_reg = {r["symbol"] for r in reg}
