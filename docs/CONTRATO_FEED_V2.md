@@ -284,6 +284,8 @@ Los precios son **sin ajustar por dividendos** (`Close` de Yahoo ajustado solo p
 
 ### `s/<SYM>/i.json` (solo nivel hot)
 Barras de 5 minutos de las últimas sesiones, con preapertura/postcierre si el mercado las tiene. Se elimina si el símbolo falla (no se arrastra el de ayer).
+Si en un run el símbolo no toca porque se refrescó hace menos de 45 min, el fichero se conserva byte a byte; si ese refresco es más antiguo (p. ej. aplazado porque Yahoo
+limita), se quita.
 
 <!-- ejemplo:intraday -->
 ```json
@@ -669,6 +671,11 @@ no incluye la obtención de cookie y crumb), por clase. Los `health.json` anteri
 | `failed` | `{símbolo: motivo}` | motivo de la clase cerrada `empty` (sin datos suficientes o congelado), `http_error` (Yahoo falló), `timeout`, `parse` (datos o error interno al procesarlos), `unit` (ver `unit_mismatch`) o `suspect` (demasiadas barras descartadas) |
 | `dropped_bars` | `{símbolo: {n, dates, reasons}}` | ver «Sin precios <= 0» |
 | `rebased`, `deferred`, `frozen`, `suspect` | `[símbolo]` | listas (máx. 40) |
+| `invalid_files` (opcional, AT-04) | `{ruta: "restored"` o `"excluded"}` | ficheros de un símbolo (`s/…`) o de una cripto (`crypto/h/…`) que este run generó con datos inválidos (máx. 40): se repuso lo publicado antes (`restored`) o no se publica (`excluded`). Nunca se corrige el dato |
+
+**Símbolos apartados (opcional, AT-04, aditivo).** `problems.invalid_files` y `counts.isolated` (símbolos o criptos apartados) **solo aparecen si hay alguno**. Si el fichero malo es
+`latest.json` o un año del diario, vuelve a lo anterior el símbolo entero, con `stale` en `latest.json`, y figura también en `failed` como `parse`; un `p.json` o un `crypto/h/<id>.json`
+malos se reponen sueltos, y un `i.json` malo se omite. Si se pasa del 3 % de los símbolos de Yahoo del registro (mínimo 2) no se aparta ninguno y el sitio **no se publica**.
 
 Una cripto del registro que no aparece en el lote de CoinGecko figura en `symbols` como `{"status": "dormant", "reason": "not_listed", ...}`; no bloquea nada.
 Qué se avisa a Healthchecks lo decide el validador, no este fichero: un símbolo suelto sin publicar es solo un aviso en el log; se avisa si quedan sin publicar más del 10 % de los
