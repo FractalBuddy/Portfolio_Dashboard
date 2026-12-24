@@ -310,6 +310,62 @@ def test_heartbeat_sin_url_avisa(sandbox):
     assert r.returncode == 0 and "::warning::HC_UPDATE_URL" in r.stdout and calls(sandbox) == []
 
 
+# ---- CI en paralelo: tres procesos de pytest, sin perder ningún fichero ni ningún fallo
+def _ci_pytest(sb, rojo="", script=None):
+    """Ejecuta el paso de tests de ci.yml con un `python` falso que anota sus argumentos y falla en el grupo `rojo`. Devuelve (proceso, llamadas)."""
+    _exe(sb.bin / "python", '''echo "$*" >> "$CALLS_LOG"
+echo "salida de $*"
+if [ -n "$ROJO" ]; then case "$*" in *"/pytest-$ROJO "*) exit 1;; esac; fi
+''')
+    run = script or step(load("ci.yml"), "checks", CI_STEP)["run"]
+    r = bash(sb, run, env={"RUNNER_TEMP": str(sb.tmp), "ROJO": rojo, "PRIVATE_DENYLIST": "x"})
+    return r, [c.split() for c in calls(sb)]
+
+
+CI_STEP = "Tests (sanity-check del feed, scrape de iShares, FRED, noticias)"
+
+
+def _ficheros_ejecutados(llamadas):
+    """Ficheros de test que corre cada llamada: los nombrados, o todos los de tests/ menos los --ignore."""
+    todos = sorted("tests/" + f.name for f in (ROOT / "tests").glob("test_*.py"))
+    out = []
+    for args in llamadas:
+        fuera = {a.split("=", 1)[1] for a in args if a.startswith("--ignore=")}
+        out += [f for f in todos if f not in fuera] if "tests" in args else [a for a in args if a.startswith("tests/")]
+    return todos, sorted(out)
+
+
+def test_ci_en_paralelo_corre_cada_fichero_exactamente_una_vez(sandbox):
+    r, llamadas = _ci_pytest(sandbox)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len(llamadas) == 3 and all(a[:4] == ["-m", "pytest", "-q", "-rs"] for a in llamadas)
+    todos, corridos = _ficheros_ejecutados(llamadas)
+    assert corridos == todos                                                   # ni falta ninguno, ni se repite, ni sobra un nombre que ya no exista
+    assert len({a for args in llamadas for a in args if a.startswith("--basetemp=")}) == 3
+    assert {ln.split("]")[0] + "]" for ln in r.stdout.splitlines()} == {"[a]", "[b]", "[resto]"}
+    assert not any(a in ("-k", "-m") or a.startswith(("--deselect", "-x", "--maxfail")) for args in llamadas for a in args[2:])
+
+
+@pytest.mark.parametrize("grupo", ["a", "b", "resto"])
+def test_ci_en_paralelo_un_solo_grupo_en_rojo_hace_fallar_el_paso(sandbox, grupo):
+    r, llamadas = _ci_pytest(sandbox, rojo=grupo)
+    assert r.returncode == 1 and len(llamadas) == 3                            # y los otros dos grupos han corrido igualmente
+
+
+@pytest.mark.parametrize("viejo,nuevo,rojo", [
+    (" tests/test_feed_v2.py", " tests/test_feed_v2.py tests/test_ya_no_existe.py", ""),       # un nombre muerto en la lista
+    ('for f in $a $b; do', 'for f in $a $b tests/test_personal_v2.py; do', ""),               # un fichero que nadie corre
+    ("set -o pipefail", "true", "b"),                                                          # sin pipefail manda el código de `sed`: rojo tapado
+    ('wait "$pr" || rc=1', 'wait "$pr" || true', "resto"),                                     # un grupo cuyo resultado no se mira
+])
+def test_control_negativo_ci_en_paralelo_detecta_ficheros_perdidos_y_fallos_tapados(sandbox, viejo, nuevo, rojo):
+    script = step(load("ci.yml"), "checks", CI_STEP)["run"]
+    assert viejo in script
+    r, llamadas = _ci_pytest(sandbox, rojo=rojo, script=script.replace(viejo, nuevo, 1))
+    todos, corridos = _ficheros_ejecutados(llamadas)
+    assert corridos != todos or (rojo and r.returncode == 0)
+
+
 # ---- keepalive
 def _git(*a, cwd, env=None):
     e = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null", **(env or {}))

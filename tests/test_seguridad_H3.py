@@ -1,6 +1,7 @@
 """Bloque 3 (seguridad del backend): AU-04 (SSRF: redirecciones y tamaño del cuerpo), AU-05 (ReDoS), AU-15 (caracteres Unicode
 de formato, prev_price) y AU-14 (repr acotado en el log del NAV). Servidores LOCALES reales; sin red externa."""
 import http.server
+import re
 import threading
 import time
 
@@ -169,12 +170,21 @@ _ETIQUETAS_REDOS = ["Benchmark Index A ", "Management Company A ", "Fund Manager
                     "Product Structure A Methodology A "]
 
 
+def _cpu_s(fn):
+    """Segundos de CPU de este proceso, no de reloj: la CI corre varios procesos a la vez y lo que esperen los demás no es culpa de la regex."""
+    t0 = time.process_time()
+    fn()
+    return time.process_time() - t0
+
+
 @pytest.mark.parametrize("unidad", _ETIQUETAS_REDOS)
 def test_AU05_scan_fund_facts_con_200k_caracteres_hostiles_tarda_menos_de_0_2_s(unidad):
     plain = unidad * (200_000 // len(unidad))
-    t0 = time.perf_counter()
-    fm.scan_fund_facts(plain)
-    assert time.perf_counter() - t0 < 0.2
+    assert _cpu_s(lambda: fm.scan_fund_facts(plain)) < 0.2
+
+
+def test_AU05_control_negativo_la_medida_de_cpu_detecta_una_regex_cuadratica():
+    assert _cpu_s(lambda: re.search(r"A.*?Z", "A " * 12_000)) > 0.2
 
 
 def test_AU05_las_cotas_no_rompen_los_valores_normales():
