@@ -365,7 +365,7 @@ Si Pages se reinició y devuelve 404 en `manifest.json`:
 La variable la pone el dueño **cuando confirma que el sitio está completo**; si alguna vez hay que empezar de cero a propósito, bórrala o ponla a `false` antes.
 
 **Workflow desactivado por GitHub (60 días sin actividad en un repo público) o a mano.** *Actions → el workflow → Enable workflow*; por API: `gh api -X PUT repos/<usuario>/<repo>/actions/workflows/<archivo>.yml/enable`.
-`keepalive.yml` solo reactiva `update-data.yml`; comprueba a mano los demás (`publish-feed-v2.yml`, `personal-nav.yml`, `personal-full.yml`, `supabase-keepalive.yml`). Un commit a `main` reinicia el contador. Comprueba que la variable
+`keepalive.yml` (semanal) reactiva todos los que GitHub haya desactivado por inactividad; los apagados a mano no los toca, y si se desactiva él mismo hay que reactivarlo a mano. Un commit a `main` reinicia el contador. Comprueba que la variable
 `FEED_V2_ENABLED` sigue en `true` (sin ella el cron no hace nada).
 
 **Healthchecks sin avisos.** El secreto debe empezar por `https://hc-ping.com/` (los workflows lo limpian y avisan con `::warning::` sin imprimir el valor). Para `personal-nav`, cualquier `https://` válido sirve.
@@ -392,7 +392,8 @@ publicable de Supabase (arriba) y, si algún día se usa el disparador externo, 
 
 * `keepalive.yml` (semanal): GitHub desactiva los workflows programados de un repo público tras 60 días sin actividad.
   Si el último commit de la rama por defecto tiene más de 30 días, añade un commit mínimo (una fecha en
-  `.github/keepalive`) y además reactiva `update-data.yml` por si estuviera desactivado. Con commits normales o merges
+  `.github/keepalive`). Un segundo job, con su propio permiso, reactiva cualquier workflow que GitHub haya
+  desactivado por inactividad (no los apagados a mano) y sale en rojo si no puede. Con commits normales o merges
   de Dependabot no hace nada. Que cuente como actividad para GitHub no está confirmado por su documentación:
   Healthchecks.io sigue siendo la red de seguridad.
 * `supabase-keepalive.yml` (cada 3 días, `37 3 */3 * *`): evita que el proyecto gratuito de Supabase se pause por

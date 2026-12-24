@@ -80,7 +80,10 @@ def test_ningun_run_interpola_expresiones_y_las_acciones_van_fijadas_por_sha():
 def test_keepalive_permisos_a_nivel_de_job():
     wf = load("keepalive.yml")
     assert wf["permissions"] == {}
-    assert wf["jobs"]["keepalive"]["permissions"] == {"contents": "write", "actions": "write"}
+    # REQUISITO CAMBIADO (AT-10): la reactivación va en su propio job; cada uno lleva solo el permiso que usa.
+    assert set(wf["jobs"]) == {"keepalive", "reactivar"}
+    assert wf["jobs"]["keepalive"]["permissions"] == {"contents": "write"}
+    assert wf["jobs"]["reactivar"]["permissions"] == {"actions": "write"}
     run = step(wf, "keepalive", "Commit de actividad si hace >30 días del último")
     assert run["env"]["BRANCH"] == "${{ github.event.repository.default_branch }}"
     assert 'git push origin "HEAD:refs/heads/${BRANCH}"' in run["run"]
@@ -420,6 +423,82 @@ def test_keepalive_con_head_desacoplado_y_sin_rama_falla_claro(sandbox):
     _git("checkout", "-q", "--detach", cwd=work)
     r = bash(sandbox, _keepalive_script(), env={"BRANCH": ""}, cwd=work)
     assert r.returncode != 0 and "no se pudo determinar la rama" in r.stdout
+
+
+# ---- AT-10: reactivar TODOS los workflows desactivados por inactividad, no solo el de v1
+def _reactivar(sb, workflows, script=None, rota=()):
+    """Ejecuta el paso real con un `gh` falso que aplica la expresión --jq de verdad (con jq) a una respuesta como la de la API. `rota`: ids cuyo PUT falla;
+    workflows=None: falla el listado."""
+    datos = sb.tmp / "workflows.json"
+    datos.write_text(json.dumps({"total_count": len(workflows or []), "workflows": workflows or []}))
+    _exe(sb.bin / "gh", '''if [ "$2" = "-X" ]; then
+  echo "PUT $4" >> "$CALLS_LOG"
+  for id in $ROTA; do case "$4" in */"$id"/enable) exit 1;; esac; done
+  exit 0
+fi
+echo "GET $*" >> "$CALLS_LOG"
+if [ "$LISTA" = "falla" ]; then echo "HTTP 403" >&2; exit 1; fi
+while [ "$1" != "--jq" ]; do shift; done
+jq -r "$2" "$DATOS"
+''')
+    job = load("keepalive.yml")["jobs"]["reactivar"]
+    r = bash(sb, script or job["steps"][0]["run"], env={"DATOS": str(datos), "ROTA": " ".join(map(str, rota)), "LISTA": "falla" if workflows is None else "ok"})
+    return r, [c for c in calls(sb) if c.startswith("PUT")]
+
+
+def _wf_api(estados):
+    return [{"id": 100 + i, "name": n, "path": ".github/workflows/" + n, "state": e} for i, (n, e) in enumerate(estados)]
+
+
+def _put(i):
+    return "PUT repos/usuario/repo/actions/workflows/%d/enable" % i
+
+
+def test_reactivar_cubre_todos_los_programados_y_respeta_lo_apagado_a_mano(sandbox):
+    programados = sorted(f.name for f in WF.glob("*.yml") if "schedule" in (load(f.name).get("on") or load(f.name).get(True)))
+    assert {"update-data.yml", "publish-feed-v2.yml", "personal-full.yml", "personal-nav.yml", "supabase-keepalive.yml"} <= set(programados)
+    n = len(programados)
+    r, puts = _reactivar(sandbox, _wf_api([(p, "disabled_inactivity") for p in programados] + [("a-mano.yml", "disabled_manually"), ("activo.yml", "active")]))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert puts == [_put(100 + i) for i in range(n)]                          # ni el apagado a mano (100+n) ni el activo (100+n+1)
+    assert all("reactivado .github/workflows/%s " % p in r.stdout for p in programados)
+    assert "--paginate" in calls(sandbox)[0]
+
+
+def test_reactivar_sin_nada_que_hacer_no_toca_nada(sandbox):
+    r, puts = _reactivar(sandbox, _wf_api([("update-data.yml", "active"), ("x.yml", "disabled_manually")]))
+    assert r.returncode == 0 and puts == [] and "Ningún workflow desactivado" in r.stdout
+
+
+def test_reactivar_un_fallo_no_impide_los_demas_y_el_job_sale_en_rojo(sandbox):
+    r, puts = _reactivar(sandbox, _wf_api([("a.yml", "disabled_inactivity"), ("b.yml", "disabled_inactivity")]), rota=(100,))
+    assert puts == [_put(100), _put(101)]
+    assert r.returncode == 1 and "::error::no se pudo reactivar .github/workflows/a.yml" in r.stdout and "reactivado .github/workflows/b.yml" in r.stdout
+
+
+def test_reactivar_si_no_puede_leer_la_lista_falla_y_no_lo_da_por_bueno(sandbox):
+    r, puts = _reactivar(sandbox, None)
+    assert r.returncode == 1 and puts == [] and "no se pudo leer la lista" in r.stdout and "Ningún workflow" not in r.stdout
+
+
+def test_reactivar_no_depende_del_commit_ni_descarga_el_repo():
+    job = load("keepalive.yml")["jobs"]["reactivar"]
+    assert "needs" not in job and "if" not in job and job["timeout-minutes"] <= 5
+    assert len(job["steps"]) == 1 and "uses" not in job["steps"][0]
+    assert job["steps"][0]["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert "gh api" not in json.dumps(load("keepalive.yml")["jobs"]["keepalive"])
+
+
+@pytest.mark.parametrize("viejo,nuevo", [
+    (' | select(.state == "disabled_inactivity")', ""),                                        # activaría lo apagado a mano
+    ('.state == "disabled_inactivity"', '.path == ".github/workflows/update-data.yml"'),        # el comportamiento de antes: solo v1
+])
+def test_control_negativo_reactivar_de_mas_o_de_menos_se_detecta(sandbox, viejo, nuevo):
+    script = load("keepalive.yml")["jobs"]["reactivar"]["steps"][0]["run"]
+    assert viejo in script
+    _r, puts = _reactivar(sandbox, _wf_api([("update-data.yml", "disabled_inactivity"), ("publish-feed-v2.yml", "disabled_inactivity"), ("m.yml", "disabled_manually")]),
+                          script=script.replace(viejo, nuevo))
+    assert puts != [_put(100), _put(101)]
 
 
 # ---- BE-06: descarga del feed anterior sin desactivar en silencio las reglas de regresión

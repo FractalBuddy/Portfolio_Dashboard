@@ -7,6 +7,12 @@ name: Keepalive
 # si el último commit de la rama por defecto tiene más de 30 días, se añade un commit mínimo
 # (una fecha en .github/keepalive). Con commits normales o merges de Dependabot no hace nada.
 # Healthchecks.io (heartbeat de update-data.yml) sigue siendo la red de seguridad real si esto no bastara.
+#
+# Dos jobs, cada uno con el único permiso que necesita (AT-10):
+#   * keepalive: el commit mínimo (contents: write).
+#   * reactivar: vuelve a activar TODOS los workflows que GitHub haya desactivado por inactividad (actions: write; sin checkout). La lista sale de la API, no
+#     de nombres fijos: un workflow programado nuevo queda cubierto solo. Solo toca el estado `disabled_inactivity`: lo que el dueño haya apagado a mano
+#     (`disabled_manually`) se respeta. No depende del otro job: si el commit falla, la reactivación se intenta igual.
 on:
   schedule:
     - cron: '41 5 * * 1'
@@ -23,7 +29,6 @@ jobs:
   keepalive:
     permissions:
       contents: write   # el commit mínimo
-      actions: write    # reactivar update-data.yml
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -56,8 +61,31 @@ jobs:
           git commit -m "chore: keepalive (evita desactivación por inactividad)"
           git push origin "HEAD:refs/heads/${BRANCH}"
 
-      - name: Reactivar update-data.yml si estuviera desactivado
+  reactivar:
+    permissions:
+      actions: write    # listar los workflows y reactivarlos; nada más
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Reactivar los workflows desactivados por inactividad
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/update-data.yml/enable" || echo "::warning::no se pudo reactivar update-data.yml"
+          set -eu
+          # id <tab> ruta de cada workflow desactivado por inactividad. Si la API falla, el job sale en rojo: no se da por bueno sin haber mirado.
+          if ! list=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/workflows?per_page=100" \
+              --jq '.workflows[] | select(.state == "disabled_inactivity") | "\(.id)\t\(.path)"'); then
+            echo "::error::no se pudo leer la lista de workflows"
+            exit 1
+          fi
+          if [ -z "$list" ]; then echo "Ningún workflow desactivado por inactividad."; exit 0; fi
+          failed=0
+          while IFS=$'\t' read -r id path; do
+            if gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/${id}/enable" </dev/null; then
+              echo "::warning::reactivado ${path} (estaba desactivado por inactividad)"
+            else
+              echo "::error::no se pudo reactivar ${path}"
+              failed=1
+            fi
+          done <<< "$list"
+          exit "$failed"
