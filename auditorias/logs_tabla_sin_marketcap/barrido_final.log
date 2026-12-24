@@ -1,0 +1,7 @@
+$ python auditorias/logs_tabla_valoracion/barrido_privacidad.py
+barrido: 26 ficheros revisados, 0 con coincidencias
+exit=0
+$ python -m pytest -q -p no:cacheprovider tests/test_privacidad_isin.py
+14 passed in 0.38s
+### patrones extra sobre todo el diff contra main (sin valores): correo, supabase, hc-ping, Co-Authored, enlaces de sesión
+0

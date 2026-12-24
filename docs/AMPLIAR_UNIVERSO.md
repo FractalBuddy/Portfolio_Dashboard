@@ -77,6 +77,8 @@ https://companiesmarketcap.com/, consultada el 27-11-2026; ver `docs/universo/TO
 | 2026-11-26 (F5) | **pendiente**: no lanzada todavía | — | `ENPH`, `ORSTED.CO` entran `dormant` (`warm`; divisa del sufijo, sin verificar en Yahoo). Ver `auditorias/FIXES_F5_LISTAS_Y_SIMBOLOS.md` |
 | 2026-11-27 (F6) | **pendiente**: no lanzada todavía | — | `GOOG`, `ANT`, `601939.SS`, `RO.SW`, `TCEHY`, `688825.SS`, `NVS`, `AZN` entran `dormant` (`warm`; divisa del sufijo y nombre sin verificar en Yahoo; top 50 del 27-11). Ver `docs/universo/TOP50_MCAP_2026-11-27.md` y `auditorias/FIXES_F6_TOP50.md` |
 | 2026-11-29 | «Symbol probe» lanzada a mano por el dueño sobre `main` a3009dd: 10 de 10 `OK`, nombre de Yahoo = empresa esperada, divisa = la declarada, último cierre del 27-11 (`TCEHY` cotiza en OTC) | `ENPH`, `ORSTED.CO`, `GOOG`, `ANT`, `601939.SS`, `RO.SW`, `TCEHY`, `688825.SS`, `NVS`, `AZN` (`warm`, tier sin cambios). **Retirada**: `ROG.SW` → `dormant` (`EMPTY`, 404 «Quote not found», también el 20-11). Ver `auditorias/FIXES_ACTIVAR_F6.md` | ninguna alta pendiente (la única `dormant` es `ROG.SW`, retirada) |
+| 2026-12-13 (tramo 1) | sonda lanzada el 14-12 (ver fila siguiente) | — | 99 candidatos de los puestos 51-200 por capitalización entran `dormant` (`warm`; divisa del sufijo, nombre y símbolo sin verificar en Yahoo; anotación `tramo1-mcap@2026-12-04`, sin lista en la raíz). El registro pasa a **358 filas (90 % de `MAX_REGISTRY_SYMBOLS`)**, por encima del techo propuesto de ~350 filas (§ 5). La sonda con `select: dormant` probará las 99 **y** `ROG.SW` (dará `EMPTY`, ya retirada): hay que lanzarla con `max_symbols: 100` (por defecto, 60). Son más que un cupo de descargas largas (80): la activación de las 99 tardará 2 runs en dar de alta todas. Ver `docs/universo/TRAMO1_MCAP_2026-12-04.md` y `auditorias/FIXES_TRAMO1.md` |
+| 2026-12-14 (tramo 1) | «Symbol probe» lanzada a mano por el dueño sobre `main` d10ca79, `select: dormant`, `max_symbols: 100`: 100 símbolos, **99 `OK`** (nombre, bolsa, tipo `EQUITY` y divisa coherentes con el registro) y 1 `EMPTY` (`ROG.SW`, retirada, sigue `dormant`) | Las 99 de `tramo1-mcap@2026-12-04` (`warm`, tier sin cambios; solo cambia `status`). El registro queda en **358 filas, 357 activas** (339 de Yahoo y 18 cripto), a **42 filas del tope** de 400 (89,5 %: por encima del aviso del 80 %) | Alta en **2 runs** (cupo de 80 descargas largas: 80 + 19). **Un tramo 2 no cabe** sin decisión del dueño: hay que subir antes `MAX_REGISTRY_SYMBOLS` y `MAX_BYTES["manifest"]` (§ 5). `manifest.json` ≈ 71 % de su tope, +37 % de peticiones en el run diario (≈ 367), ≈ 170 s de 780 s. Lo que se publica cambia: 99 símbolos nuevos en el feed v2. Ver `auditorias/FIXES_ACTIVAR_TRAMO1.md` |
 
 ## 3. Qué pasa si un símbolo muere después
 
@@ -133,6 +135,40 @@ alarmas contra un generador desbocado: subirlos es una decisión del dueño, no 
 **≤ 450 peticiones a Yahoo en el run diario** (≈ 3,5 min, 27 % del presupuesto de 13 min a ~0,46 s por petición medido). Crecer en tandas de **≤ 80 símbolos**
 (un cupo de descargas largas), con 2-3 runs de observación entre tandas (`yahoo_rate_limited = 0`).
 
+**Estado tras el tramo 1 (14-12-2026):** 358 filas (89,5 % de `MAX_REGISTRY_SYMBOLS`, por encima del aviso del 80 % y del techo de ~350 de arriba), **339 símbolos de
+Yahoo activos**, `manifest.json` ≈ 71 % de su tope (banco, cota superior), ≈ 367 peticiones en el run diario (+37 %), ≈ 170 s de los 780 s del presupuesto y ≈ 50 % de
+`MAX_SITE_BYTES`. **Quedan 42 filas hasta el tope: un tramo 2 no cabe sin la decisión de código de abajo.** Cifras y método: `auditorias/FIXES_ACTIVAR_TRAMO1.md` § 3.
+
 **Para ir a +250 (≈ 500 filas)** hace falta un cambio de código decidido por el dueño, ya estudiado en `auditorias/FIXES_FEED_REINTENTO_ESCALA.md`:
 `MAX_REGISTRY_SYMBOLS` 400 → 600 y `MAX_BYTES["manifest"]` 600 KB → 900 KB (con 500 filas: sitio 80 MB, 5.207 ficheros, index 83 KB, health 60 KB caben). A 1.000
 filas el sitio (160 MB) ya no cabe en `MAX_SITE_BYTES` y habría que recortar histórico de warm/cold o partir `index.json`.
+
+**ESCALA_V2 (21-12-2026): topes para 1.000 filas, sin añadir ninguna.** Infraestructura medida en `auditorias/DISENO_ESCALA_V2.md` (banco con la composición
+del registro real) y cambiada en `auditorias/FIXES_ESCALA_V2.md`. El registro sigue en 358 filas: ahora es el **36 %** de su tope.
+
+| Tope propio | Antes | Ahora | Medido a 1.000 filas (banco) | A 2.000 |
+|---|---|---|---|---|
+| `MAX_REGISTRY_SYMBOLS` | 400 | **1.000** | 100 % (parada al 90 %: 900 filas) | no cabe |
+| `MAX_BYTES["manifest"]` | 600 KB | **1,7 MB** | 1,31 MB (77 %) | 2,6 MB: no cabe; la descarga pasa sola al formato 2 |
+| `MAX_BYTES["index"]` | 120 KB | **180 KB** | 140 KB (78 %) | 282 KB: no cabe (trocearlo, P6) |
+| `MAX_BYTES["health"]` | 200 KB | 200 KB | 120 KB (60 %) | 238 KB: no cabe (P6) |
+| `MAX_SITE_FILES` | 12.000 | **16.000** | 12.444 (78 %) | 24.804: no cabe |
+| `MAX_SITE_BYTES` | 120 MB | **215 MB** | 166 MB (77 %) | 332 MB: no cabe |
+
+**Regla de crecimiento (del dueño), con el validador:**
+* **50 %** de cualquier tope: `::warning::` «topes por encima del 50 %» (como siempre).
+* **80 %**: segundo `::warning::` «NO ampliar el registro sin decisión del dueño (parada al 90 %)». Se puede seguir publicando; no se añade ninguna tanda sin
+  revisar antes las cifras de los runs reales (Yahoo, descarga, `health.json`).
+* **90 %**: **PARADA**. El mismo aviso añade «PARADA ya alcanzada en …». No se añade ni una fila más, aunque quepa, hasta una decisión nueva (subir el tope
+  con mediciones nuevas, o partir lo que crece).
+* **100 %**: error del validador o del registro: no se publica.
+
+**`index.json` y `health.json` por trozos** (`auditorias/FIXES_INDEX_HEALTH_TROZOS.md`): ya se publican los trozos, además de los enteros. Para pasar de ~1.300 filas
+faltan tres decisiones: que el cliente lea los trozos (contrato § 3), `MONOLITH_REQUIRED = False` y subir `MAX_REGISTRY_SYMBOLS`, `MAX_SITE_FILES` y `MAX_SITE_BYTES`.
+
+**Warm escalonado, apagado** (`auditorias/FIXES_WARM_ESCALONADO.md`): con `WARM_STAGGER = True` en `scripts/feed_v2.py` (o `FEED_WARM_STAGGER=true` en el entorno
+del paso «Build feed v2», que hoy el workflow **no** pasa), cada run refresca 1/8 de los warm en vez de todos en el primero del día. Solo tiene sentido con ~8 runs al
+día o más: con 3, un warm tardaría hasta 4 días en refrescarse. Es una decisión del dueño antes de pasar de ~800 filas.
+
+Con los topes nuevos lo que manda a 1.000 ya no es un tope propio sino **el tiempo de Yahoo** (~9,3 min del presupuesto de 13 en el run diario y ~16 min
+el primer run de cada mes, que aplaza símbolos): ver `DISENO_ESCALA_V2.md` § 4 antes de pasar de ~600 filas.

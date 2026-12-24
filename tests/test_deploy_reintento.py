@@ -17,6 +17,7 @@ import re
 
 import pytest
 
+from test_workflow_cache_v2 import fetch_sin_cache_sitio
 from test_workflows import _exe, bash, calls, load, step
 
 V2 = "publish-feed-v2.yml"
@@ -31,7 +32,9 @@ WAIT_S = 30                # espera corta antes del reintento
 # Huellas de los jobs que NO deben cambiar (tomadas de main en 262fddf, antes de este cambio).
 UNCHANGED = {
     "gate": "5594edc7978e384f758332d6bac45ff3165364ad6c7c710cb73c72e346e79597",
-    "fetch": "b354dbdfe6853c77ebe3d00c6180931b1e12297e35b4bcb4a995047aaac642bd",
+    # REQUISITO CAMBIADO (FIXES_FETCH_FASE1, AX-06): el job fetch gana 3 pasos de caché de zona horaria y YF_CACHE_DIR en «Build feed v2». La huella
+    # anterior (b354dbdf…) se sigue exigiendo en tests/test_fetch_fase1.py al job SIN lo añadido: nada más del job ha cambiado.
+    "fetch": "1ea98f2b5c38c899d6a091549ed23c0bdf306bb63ae6dfdb14a3536919137456",
     "verify": "2ce2674ce9c29525d8ec40bf2e272f5d17ab73e368ddfb82a15e6ae2dd085838",
     "heartbeat": "0b74bbbf5b6b882d37a87d76d732e1edfec79fa3a4dd5bd472f0a532863903d2",
 }
@@ -52,7 +55,10 @@ def problemas(wf):
     out = []
     jobs = wf["jobs"]
     for jn, h in UNCHANGED.items():
-        if _sha(jobs[jn]) != h:
+        # REQUISITO CAMBIADO (ESCALA_V2, bloque 1): fetch gana la restauración de la caché del sitio anterior; sin ella (tests/test_workflow_cache_v2.py)
+        # tiene que seguir dando la huella de antes. El job nuevo `cache-site` no toca ninguno de estos.
+        job = fetch_sin_cache_sitio(jobs[jn]) if jn == "fetch" else jobs[jn]
+        if _sha(job) != h:
             out.append("el job %s ha cambiado" % jn)
     pub = jobs["publish"]
     steps = pub["steps"]

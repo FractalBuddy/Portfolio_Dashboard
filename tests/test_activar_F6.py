@@ -25,6 +25,13 @@ HUELLA_MAIN = "2b5e42beb434fe583bd6969fe3e362880eb3640e0e3684ee9dab60ef7d9b0e6a"
 PAREJAS = {"GOOG": "GOOGL", "TCEHY": "0700.HK", "NVS": "NOVN.SW", "AZN": "AZN.L"}
 LID = "top50-mcap@2026-11-27"
 NOW_F6 = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+# REQUISITO CAMBIADO (tramo 1, auditorias/FIXES_TRAMO1.md): el registro gana 99 filas `dormant` anotadas con esta lista (sin publicarla). Las aserciones
+# de este fichero se hacen sobre el registro SIN esas filas (igual de estrictas que antes); las 99 las fija tests/test_tramo1.py.
+TRAMO1_LID = "tramo1-mcap@2026-12-04"
+
+
+def _sin_tramo1(doc):
+    return dict(doc, symbols=[r for r in doc["symbols"] if TRAMO1_LID not in (r.get("lists") or {})])
 
 
 def _raw():
@@ -44,7 +51,7 @@ def problemas_frente_a_main(doc):
             out.append("%s no está active" % s)
     if RETIRADA not in by or by[RETIRADA]["status"] != "dormant":
         out.append("%s no está dormant" % RETIRADA)
-    back = json.loads(json.dumps(doc))
+    back = _sin_tramo1(json.loads(json.dumps(doc)))       # REQUISITO CAMBIADO (tramo 1): antes, `doc` entero
     for r in back["symbols"]:
         if r["symbol"] in ESTADO_EN_MAIN:
             r["status"] = ESTADO_EN_MAIN[r["symbol"]]
@@ -59,7 +66,8 @@ def test_el_registro_real_activa_las_10_retira_rog_sw_y_no_cambia_nada_mas():
 
 
 def test_las_10_activas_conservan_tier_divisa_y_unidad_y_no_queda_ninguna_otra_dormant():
-    rows = c.load_registry(REGISTRY)
+    # REQUISITO CAMBIADO (tramo 1): sobre el registro sin las 99 filas del tramo 1 (antes, el registro entero; 259 filas).
+    rows = [r for r in c.load_registry(REGISTRY) if TRAMO1_LID not in (r.get("lists") or {})]
     by = {r["symbol"]: r for r in rows}
     for s in ACTIVADAS:
         assert (by[s]["kind"], by[s]["tier"], by[s]["status"], by[s]["fail_streak"]) == ("yahoo", "warm", "active", 0), s
@@ -84,7 +92,9 @@ def test_las_parejas_que_se_mantienen_quedan_con_las_dos_lineas_activas():
 
 def test_la_sonda_por_defecto_ya_solo_veria_rog_sw():
     import symbol_probe as sp
-    assert [e["symbol"] for e in sp.select(c.load_registry(REGISTRY))] == [RETIRADA]
+    # REQUISITO CAMBIADO (tramo 1): sin las 99 filas del tramo 1 (con ellas, la sonda prueba ROG.SW + las 99: tests/test_tramo1.py).
+    rows = [r for r in c.load_registry(REGISTRY) if TRAMO1_LID not in (r.get("lists") or {})]
+    assert [e["symbol"] for e in sp.select(rows)] == [RETIRADA]
 
 
 # ------------------------------------------------------------------ controles negativos (mutantes del registro, en memoria)
@@ -113,7 +123,7 @@ def test_control_negativo_una_fila_de_mas_activada_o_cambiada():
 
 
 def test_control_la_huella_es_la_del_registro_de_main_con_los_estados_de_main():
-    doc = _raw()
+    doc = _sin_tramo1(_raw())                                                                # REQUISITO CAMBIADO (tramo 1): antes, `_raw()`
     for r in doc["symbols"]:
         if r["symbol"] in ESTADO_EN_MAIN:
             r["status"] = ESTADO_EN_MAIN[r["symbol"]]
@@ -129,6 +139,9 @@ def _sitio_de_main(world, tmp_path):
 
     from v2_world import gen
     rows, lists = c.load_registry_doc(REGISTRY)
+    # REQUISITO CAMBIADO (activación del tramo 1, auditorias/FIXES_ACTIVAR_TRAMO1.md): este test mide la activación F6; las 99 filas del tramo 1 (hoy `active`) se
+    # devuelven a `dormant` en los DOS lados, como estaban cuando se hizo F6 (antes: `rows` tal cual). Su propia activación la mide tests/test_activar_tramo1.py.
+    rows = [dict(r, status="dormant") if TRAMO1_LID in (r.get("lists") or {}) else r for r in rows]
     antes = [dict(r, status=ESTADO_EN_MAIN.get(r["symbol"], r["status"])) for r in rows]
     world.decl = {e["symbol"]: e for e in rows}
     world.end = NOW_F6.date()

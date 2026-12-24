@@ -1,0 +1,10 @@
+### mutante: cron reactivado (descomentado)
+FAILED tests/test_fund_lag_workflow.py::test_D06_sin_schedule_solo_ruta_manual
+FAILED tests/test_fund_lag_workflow.py::test_D06_el_cron_queda_comentado_tal_cual_y_con_el_porque
+2 failed, 25 passed in 1.16s
+### mutante: cron borrado en vez de comentado (no reversible)
+FAILED tests/test_fund_lag_workflow.py::test_D06_el_cron_queda_comentado_tal_cual_y_con_el_porque
+1 failed, 26 passed in 0.72s
+### mutante: sin el porqué
+FAILED tests/test_fund_lag_workflow.py::test_D06_el_cron_queda_comentado_tal_cual_y_con_el_porque
+1 failed, 26 passed in 1.07s

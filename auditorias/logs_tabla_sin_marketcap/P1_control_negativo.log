@@ -1,0 +1,9 @@
+$ python auditorias/logs_tabla_sin_marketcap/mutantes.py P1
+MUTANTE línea de medidas en cada símbolo (sin ligarla al diagnóstico HTTP): CAZADO -> 1 failed, 1 passed in 0.48s
+MUTANTE la línea de medidas imprime la cifra: CAZADO -> 1 failed, 1 passed in 0.50s
+MUTANTE NaN cuenta como valor: CAZADO -> 1 failed in 0.51s
+MUTANTE el marcador _valuation_measures no se quita (se publicaría): CAZADO -> 1 failed, 4 passed in 0.51s
+MUTANTE el resumen divide por los frescos en vez de por las acciones: CAZADO -> 1 failed, 5 passed in 0.59s
+ scripts/fetch_market_data.py | 63 +++++++++++++++++++++++++++++++++++++++-----
+ tests/yf_tabla_fakes.py      | 22 +++++++++++++++-
+ 2 files changed, 78 insertions(+), 7 deletions(-)

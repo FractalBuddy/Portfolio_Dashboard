@@ -1,0 +1,80 @@
+FFFF                                                                     [100%]
+=================================== FAILURES ===================================
+_________________ test_P1_aapl_misma_moneda_publica_lo_de_info _________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f6a5f5a2190>
+
+    def test_P1_aapl_misma_moneda_publica_lo_de_info(monkeypatch):
+        p, _ = _perfil(monkeypatch, "aapl_tabla_200", F.INFO_AAPL)
+        v = _val(p)
+        # info, tal cual (sonda del 12-12-2026)
+>       assert v["pe_trailing"] == 37.71 and v["pe_forward"] == 32.03
+               ^^^^^^^^^^^^^^^^
+E       KeyError: 'pe_trailing'
+
+tests/test_valoracion_desde_info.py:45: KeyError
+----------------------------- Captured stderr call -----------------------------
+  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 9 elementos; caché: sí
+  tabla de valoración, medidas (1 por run, SYN): con valor: Enterprise Value/EBITDA, Enterprise Value/Revenue; sin valor: Market Cap, Enterprise Value, Trailing P/E, Forward P/E, PEG Ratio (5yr expected), Price/Sales, Price/Book
+  ~ tabla de valoración SYN: tabla sin cap: EV/P-E de la tabla + cap de info
+_________________ test_P1_banco_sin_ebitda_queda_sin_ev_ebitda _________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f6a4f162650>
+
+    def test_P1_banco_sin_ebitda_queda_sin_ev_ebitda(monkeypatch):
+        p, _ = _perfil(monkeypatch, "banco_tabla_200", F.INFO_BANCO)
+        v = _val(p)
+>       assert v == {"market_cap": 121_000_000_000, "pe_trailing": 9.53, "pe_forward": 8.70, "pb": 1.21, "ps": 2.05}
+E       AssertionError: assert {'market_cap'...forward': 8.7} == {'market_cap'...b': 1.21, ...}
+E         
+E         Omitting 3 identical items, use -vv to show
+E         Right contains 2 more items:
+E         {'pb': 1.21, 'ps': 2.05}
+E         Use -v to get more diff
+
+tests/test_valoracion_desde_info.py:59: AssertionError
+----------------------------- Captured stderr call -----------------------------
+  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 9 elementos; caché: sí
+  tabla de valoración, medidas (1 por run, SYN): con valor: Price/Book; sin valor: Market Cap, Enterprise Value, Trailing P/E, Forward P/E, Enterprise Value/EBITDA, PEG Ratio (5yr expected), Price/Sales, Enterprise Value/Revenue
+  ! tabla de valoración SYN: sin Market Cap: se usan las cifras de info
+_____________________ test_P1_empresa_con_perdidas_sin_pe ______________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f6a4f1ba450>
+
+    def test_P1_empresa_con_perdidas_sin_pe(monkeypatch):
+        p, _ = _perfil(monkeypatch, "perdidas_tabla_200", F.INFO_PERDIDAS)
+        v = _val(p)
+>       assert v == {"market_cap": 20_000_000_000, "enterprise_value": 22_000_000_000, "ps": 3.10, "ev_revenue": 3.40}
+E       AssertionError: assert {'market_cap'...: 22000000000} == {'market_cap'...revenue': 3.4}
+E         
+E         Omitting 2 identical items, use -vv to show
+E         Right contains 2 more items:
+E         {'ev_revenue': 3.4, 'ps': 3.1}
+E         Use -v to get more diff
+
+tests/test_valoracion_desde_info.py:67: AssertionError
+----------------------------- Captured stderr call -----------------------------
+  tabla de valoración (diagnóstico, 1 por run, SYN): HTTP 200; claves ['timeseries']; timeseries: claves ['error', 'result'], result: 6 elementos; caché: sí
+  tabla de valoración, medidas (1 por run, SYN): con valor: Enterprise Value/Revenue; sin valor: Market Cap, Enterprise Value, Trailing P/E, Forward P/E, Enterprise Value/EBITDA, PEG Ratio (5yr expected), Price/Sales, Price/Book
+  ! tabla de valoración SYN: sin Market Cap: se usan las cifras de info
+____________ test_P1_ev_fuera_de_banda_no_se_publica_ni_sus_razones ____________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f6a4f1ce7a0>
+capsys = <_pytest.capture.CaptureFixture object at 0x7f6a4f1c2a50>
+
+    def test_P1_ev_fuera_de_banda_no_se_publica_ni_sus_razones(monkeypatch, capsys):
+        info = dict(F.INFO_AAPL, enterpriseValue=4.92e12 * 5, enterpriseToRevenue=40.0)   # EV 5x la capitalización
+        p, _ = _perfil(monkeypatch, "aapl_tabla_200", info)
+        err = capsys.readouterr().err
+        v = _val(p)
+>       assert v["pe_trailing"] == 37.71 and v["market_cap"] == 4_920_000_000_000
+               ^^^^^^^^^^^^^^^^
+E       KeyError: 'pe_trailing'
+
+tests/test_valoracion_desde_info.py:78: KeyError
+=========================== short test summary info ============================
+FAILED tests/test_valoracion_desde_info.py::test_P1_aapl_misma_moneda_publica_lo_de_info
+FAILED tests/test_valoracion_desde_info.py::test_P1_banco_sin_ebitda_queda_sin_ev_ebitda
+FAILED tests/test_valoracion_desde_info.py::test_P1_empresa_con_perdidas_sin_pe
+FAILED tests/test_valoracion_desde_info.py::test_P1_ev_fuera_de_banda_no_se_publica_ni_sus_razones
+4 failed in 1.06s

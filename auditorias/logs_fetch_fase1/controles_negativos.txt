@@ -1,0 +1,31 @@
+1
+### NEG1 configure_yf_cache no apunta yfinance a la carpeta
+FAILED tests/test_fetch_fase1.py::test_ax06_con_cache_persistente_el_segundo_run_no_pide_la_zona_horaria_y_los_datos_son_identicos
+FAILED tests/test_fetch_fase1.py::test_ax06_un_ticker_sin_datos_no_se_guarda_y_se_sigue_preguntando
+FAILED tests/test_fetch_fase1.py::test_configure_yf_cache_conserva_una_base_valida_y_borra_una_ilegible
+FAILED tests/test_fetch_fase1.py::test_configure_yf_cache_si_yfinance_falla_sigue_sin_cache
+4 failed, 10 passed in 6.99s
+1
+### NEG2 compute_fund_analytics no reutiliza la serie
+FAILED tests/test_fetch_fase1.py::test_ax08_analytics_de_fondos_reutiliza_la_serie_max_y_lo_publicado_es_identico
+1 failed, 13 passed in 5.53s
+1
+### NEG3 YahooHttpCount no restaura
+FAILED tests/test_fetch_fase1.py::test_ax10_cuenta_peticiones_reales_por_clase_y_restaura_yfinance
+1 failed, 13 passed in 5.57s
+0
+### NEG4 v1 sin YF_CACHE_DIR
+FAILED tests/test_fetch_fase1.py::test_ax06_workflows_conservan_solo_tkr_tz_db_sin_permisos_nuevos[update-data.yml-fetch-Fetch market data-feed1]
+1 failed, 13 passed in 5.65s
+### NEG5 info usado en v2
+FAILED tests/test_fetch_fase1.py::test_info_solo_se_pide_para_las_acciones_de_v1_y_nunca_en_v2
+1 failed, 13 passed in 5.66s
+### NEG6 cache de toda la carpeta
+FAILED tests/test_fetch_fase1.py::test_ax06_workflows_conservan_solo_tkr_tz_db_sin_permisos_nuevos[update-data.yml-fetch-Fetch market data-feed1]
+1 failed, 13 passed in 5.18s
+### NEG7 publish-feed-v2.yml: otro cambio en el job fetch además de lo añadido (una variable más en el paso de build)
+FAILED tests/test_fetch_fase1.py::test_ax06_el_job_fetch_sin_la_cache_es_identico_al_de_antes[publish-feed-v2.yml]
+1 failed, 1 passed, 14 deselected in 0.46s
+### NEG7 update-data.yml: otro cambio en el job fetch además de lo añadido (una variable más en el paso de build)
+FAILED tests/test_fetch_fase1.py::test_ax06_el_job_fetch_sin_la_cache_es_identico_al_de_antes[update-data.yml]
+1 failed, 1 passed, 14 deselected in 0.46s

@@ -18,6 +18,7 @@ como lista vacía para no cambiar el esquema que valida sanity_check.py.
 Variable de entorno opcional PREV_FEED_PATH (por defecto `prev.json`): feed publicado anteriormente.
 Si FRED falla, se reutilizan de él los tipos y el IPC marcados como `stale` (ver reuse_previous_fred).
 """
+import contextlib
 import html
 import json
 import math
@@ -353,6 +354,124 @@ def yf_history(symbol, tries=3, **kw):
     return hist
 
 
+# --- Eficiencia sin cambiar datos (FIXES_FETCH_FASE1) -----------------------------------------------------------------------------------
+# AX-06. Antes del primer history() de cada símbolo, yfinance pide `chart?range=1d` SOLO para saber su zona horaria, salvo que ya la tenga
+# en su caché local (`tkr-tz.db`). En un runner nuevo esa caché está vacía: +1 petición por símbolo y run, sin ningún dato a cambio. Con la
+# variable YF_CACHE_DIR los workflows apuntan las cachés de yfinance a una carpeta de ${{ runner.temp }} y conservan entre runs SOLO
+# `tkr-tz.db` (símbolo -> zona IANA de símbolos públicos; nunca cookies.db ni isin-tkr.db). yfinance valida la zona leída
+# (utils.is_valid_timezone) y, si no vale, la vuelve a pedir; una base ilegible se borra aquí antes de usarla (= runner nuevo, lo de siempre).
+# Sin la variable no cambia nada.
+YF_CACHE_ENV = "YF_CACHE_DIR"
+YF_TZ_DB = "tkr-tz.db"
+
+
+def _tz_db_count(path):
+    """Símbolos con zona guardada en la base `path` (sqlite de la librería estándar, solo lectura). None si no existe; lanza si no se lee."""
+    import sqlite3
+    if not os.path.isfile(path):
+        return None
+    con = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(path), uri=True)
+    try:
+        if con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise ValueError("quick_check")
+        return int(con.execute("SELECT COUNT(*) FROM _tz_kv").fetchone()[0])
+    finally:
+        con.close()
+
+
+def tz_cache_size(cache_dir):
+    """Símbolos en la caché de zona horaria de `cache_dir`, o None (sin caché, o no se puede leer). Nunca lanza; no hace peticiones."""
+    if not cache_dir:
+        return None
+    try:
+        return _tz_db_count(os.path.join(cache_dir, YF_TZ_DB))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def configure_yf_cache(environ=None):
+    """Si YF_CACHE_DIR está definida, apunta ahí las cachés de yfinance (antes de crear ningún Ticker) y devuelve la carpeta; si no, None y
+    yfinance sigue con su carpeta de siempre. Una `tkr-tz.db` restaurada que no se puede leer se borra (con su -wal/-shm): yfinance empieza
+    de cero, como en un runner nuevo. Nunca lanza."""
+    path = str((os.environ if environ is None else environ).get(YF_CACHE_ENV) or "").strip()
+    if not path:
+        return None
+    try:
+        os.makedirs(path, exist_ok=True)
+        db = os.path.join(path, YF_TZ_DB)
+        try:
+            _tz_db_count(db)
+        except Exception as e:  # noqa: BLE001
+            print(f"  ! caché de zona horaria ilegible ({type(e).__name__}): se borra y se empieza de cero", file=sys.stderr)
+            for suffix in ("", "-wal", "-shm"):
+                with contextlib.suppress(OSError):
+                    os.remove(db + suffix)
+        yf.set_tz_cache_location(path)
+        return path
+    except Exception as e:  # noqa: BLE001 - la caché es una optimización: sin ella el run es el de siempre
+        print(f"  ! caché de yfinance: no se pudo usar {YF_CACHE_ENV} ({type(e).__name__}): se sigue sin caché persistente", file=sys.stderr)
+        return None
+
+
+# AX-10 (solo log, NO se publica): peticiones HTTP REALES a Yahoo. `_YF_REQS` cuenta llamadas con ritmo (un history() puede costar 2
+# peticiones y un `info` 3). Se cuenta envolviendo YfData.get/post de yfinance (las respuestas de su caché lru no pasan por ahí), como la
+# sonda AUD5. No cuenta la obtención de cookie y crumb (1-3 por proceso, va por la sesión directamente).
+def yahoo_http_kind(url, params=None):
+    """Clase de una petición de yfinance por su URL (sin parámetros de sesión): chart:<rango>, quoteSummary, quote, timeseries u otro."""
+    u = str(url)
+    if "/v8/finance/chart/" in u:
+        rng = (params or {}).get("range") if isinstance(params, dict) else None
+        return "chart:" + (str(rng) if rng else "periodo")
+    for key in ("quoteSummary", "timeseries", "search"):
+        if key in u:
+            return key
+    if "/v7/finance/quote" in u:
+        return "quote"
+    return "otro"
+
+
+class YahooHttpCount:
+    """Context manager: cuenta en `by` las peticiones HTTP reales de yfinance por clase (yahoo_http_kind). Restaura los métodos al salir,
+    pase lo que pase. Sin yfinance.data.YfData (otra versión) no cuenta nada y no rompe nada."""
+
+    def __init__(self):
+        from collections import Counter
+        self.by = Counter()
+        self._saved = []
+
+    @property
+    def total(self):
+        return sum(self.by.values())
+
+    def summary(self):
+        return ", ".join(f"{k} {v}" for k, v in sorted(self.by.items())) or "ninguna"
+
+    def __enter__(self):
+        try:
+            from yfinance.data import YfData
+        except Exception:  # noqa: BLE001
+            return self
+        # posición de `params` tras `url`: get(url, params, ...) y post(url, body, params, ...)
+        for name, ppos in (("get", 0), ("post", 1)):
+            orig = getattr(YfData, name, None)
+            if orig is None:
+                continue
+
+            def counted(self_, url, *a, _orig=orig, _ppos=ppos, **k):
+                params = k["params"] if "params" in k else (a[_ppos] if len(a) > _ppos else None)
+                self.by[yahoo_http_kind(url, params)] += 1
+                return _orig(self_, url, *a, **k)
+            self._saved.append((YfData, name, orig))
+            setattr(YfData, name, counted)
+        return self
+
+    def __exit__(self, *exc):
+        for cls, name, orig in reversed(self._saved):
+            setattr(cls, name, orig)
+        self._saved = []
+        return False
+
+
 def fetch_symbol(symbol):
     """Returns price / 1-day change / 7-day change / volume ratio for a yfinance symbol."""
     try:
@@ -484,6 +603,8 @@ def fetch_full_history(symbol, period="max"):
         hist = hist.dropna(subset=["Close"])
         if hist.empty:
             return []
+        if period == "max":
+            _FULL_SERIES[symbol] = hist.copy()     # AX-08 (parcial): compute_fund_analytics la reutiliza en vez de pedirla otra vez
         points = [
             {
                 "date": idx.strftime("%Y-%m-%d"),
@@ -500,6 +621,11 @@ def fetch_full_history(symbol, period="max"):
         print(f"  ! full history failed for {symbol}: {e}", file=sys.stderr)
         return []
 
+
+# Serie diaria `max` de cada símbolo tal y como la devolvió yf_history (tras quitar cierres vacíos) en ESTE run (AX-08, parte con salida
+# idéntica demostrable). Hoy solo la lee compute_fund_analytics: pedía otra vez la misma serie (mismos argumentos) de los 4 ETF de `funds`
+# que attach_histories ya había descargado. Solo se guarda una serie no vacía; si no está, se pide como siempre.
+_FULL_SERIES = {}
 
 _INTRADAY_TZ = {}   # símbolo -> zona horaria IANA de las barras de su último fetch_intraday_history (la lee attach_histories)
 _TZ_NAME_RE = re.compile(r"^(?:UTC|[A-Za-z_]+(?:/[A-Za-z0-9_+\-]+){1,2})$")
@@ -695,10 +821,12 @@ _VALUATION_LABELS = (("market_cap", "Market Cap"), ("enterprise_value", "Enterpr
                      ("ev_revenue", "Enterprise Value/Revenue"))
 
 
-def parse_valuation_measures(df):
+def parse_valuation_measures(df, require_cap=True):
     """Pure parser of Ticker.get_valuation_measures(): the "Current" column -> {market_cap, enterprise_value, pe_trailing,
     pe_forward, ev_ebitda} with ONLY the plausible values present. {} when the table is missing/empty or has no market cap
-    (then the caller keeps what `info` said). Never raises."""
+    (then the caller keeps what `info` said). Never raises.
+    `require_cap=False` (D-01c): sin capitalización devuelve igualmente las demás medidas plausibles (mismos filtros), SIN `market_cap`;
+    decidir si eso vale es cosa de quien llama (_valuation_without_cap). Por defecto, el contrato de siempre."""
     out = {}
     try:
         if df is None or getattr(df, "empty", True) or "Current" not in df.columns:
@@ -715,9 +843,10 @@ def parse_valuation_measures(df):
             return v if math.isfinite(v) else None
 
         mc = num("Market Cap")
-        if mc is None or mc <= 0:
+        if mc is not None and mc > 0:
+            out["market_cap"] = int(mc)
+        elif require_cap:
             return out
-        out["market_cap"] = int(mc)
         ev = num("Enterprise Value")
         if ev is not None and ev != 0:
             out["enterprise_value"] = int(ev)
@@ -732,74 +861,418 @@ def parse_valuation_measures(df):
     return out
 
 
-def _val_usable(val):
+# Nombres cortos del resumen de run por medida (D-01c), en el orden de _VALUATION_LABELS.
+_VALUATION_SHORT = {"market_cap": "Market Cap", "enterprise_value": "EV", "pe_trailing": "P/E", "pe_forward": "Forward P/E",
+                    "ev_ebitda": "EV/EBITDA", "peg": "PEG", "ps": "P/S", "pb": "P/B", "ev_revenue": "EV/Revenue"}
+
+
+def _valuation_present(df):
+    """Claves de _VALUATION_LABELS cuya fila trae un número finito en la columna `Current` (lo que yfinance 1.7.0 deja en NaN es una
+    medida sin dato). Solo presencia: ni valores ni plausibilidad. () ante cualquier cosa rara. Nunca lanza."""
+    try:
+        if df is None or getattr(df, "empty", True) or "Current" not in df.columns:
+            return ()
+        col = df["Current"]
+        out = []
+        for key, label in _VALUATION_LABELS:
+            if label not in df.index:
+                continue
+            try:
+                v = float(col[label])
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(v):
+                out.append(key)
+        return tuple(out)
+    except Exception:  # noqa: BLE001
+        return ()
+
+
+def _valuation_measures_diag(df, symbol):
+    """Una línea (la imprime quien imprimió el diagnóstico HTTP, así que sale una vez por run y con el mismo símbolo): qué medidas de la
+    columna `Current` traen valor y cuáles no. Solo nombres, jamás cifras. Sin petición: usa el DataFrame que ya se tiene."""
+    head = f"  tabla de valoración, medidas (1 por run, {symbol}):"
+    if df is None:
+        print(f"{head} sin tabla (la llamada lanzó)", file=sys.stderr)
+        return
+    con = set(_valuation_present(df))
+    yes = [label for key, label in _VALUATION_LABELS if key in con]
+    no = [label for key, label in _VALUATION_LABELS if key not in con]
+    print(f"{head} con valor: {', '.join(yes) or 'ninguna'}; sin valor: {', '.join(no) or 'ninguna'}", file=sys.stderr)
+
+
+_VALUATION_CORE = ("enterprise_value", "pe_trailing", "pe_forward", "ev_ebitda")
+
+
+def _val_usable(val, cap=None):
     """A valuation table counts only with a market cap AND at least one of the core measures (EV, P/Es, EV/EBITDA): a reply with just
-    the market cap (or only P/S, P/B...) is a partial / throttled answer, and trusting it would erase good P/E / EV figures."""
-    return bool(val) and "market_cap" in val and any(k in val for k in ("enterprise_value", "pe_trailing", "pe_forward", "ev_ebitda"))
+    the market cap (or only P/S, P/B...) is a partial / throttled answer, and trusting it would erase good P/E / EV figures.
+    `cap` (D-01c): capitalización de `info` que sustituye a la de la tabla cuando esta no la trae; solo para decidir. Sin `cap`
+    (por defecto) es la regla de siempre."""
+    if not val or not any(k in val for k in _VALUATION_CORE):
+        return False
+    if "market_cap" in val:
+        return True
+    return isinstance(cap, (int, float)) and not isinstance(cap, bool) and math.isfinite(cap) and cap > 0
 
 
-def merge_valuation(prof, val):
-    """Valuation-table figures take precedence over `info` for the measures Yahoo shows in that table. A measure the table
-    lacks (loss-makers have no P/E) is removed so the dashboard shows "—" like Yahoo, instead of a stale `info` figure.
-    Without a usable table (val empty) the `info` profile is returned untouched."""
-    if not _val_usable(val):
+def merge_valuation(prof, val, cap_from_info=False):
+    """Vía de la tabla (D-01/D-01c). Desde FIXES_VALORACION_DESDE_INFO SOLO se usa en el caso D: el `info` del símbolo no trae ninguna
+    medida de valoración salvo, quizá, la capitalización. Cuando `info` sí las trae, decide decide_valuation (lo de `info` tal cual,
+    huecos desde la tabla, ADR aparte) y esta función no interviene.
+    Dentro de esa vía, sin cambios: las cifras de una tabla utilizable mandan sobre `prof`; una medida que la tabla no trae se quita (el
+    dashboard muestra «—»); sin tabla utilizable (val vacío) `prof` vuelve intacto.
+    `cap_from_info=True` (D-01c, tabla sin capitalización): la capitalización publicada es la de `info` (la que ya está en `prof`)."""
+    cap = prof.get("market_cap") if cap_from_info else None
+    if not _val_usable(val, cap):
         return prof
     merged = dict(prof)
     for key, _ in _VALUATION_LABELS:
         if key in val:
             merged[key] = val[key]
+        elif key == "market_cap" and cap is not None:
+            continue
         else:
             merged.pop(key, None)
     return merged
 
 
+# Banda de plausibilidad EV / capitalización: la MISMA que se aplica al EV de `info` sin tabla (fetch_stock_profile) y la del aviso
+# _profile_warnings (ambos con el literal; esta constante solo la usa el camino de la tabla sin cap, D-01c).
+_EV_CAP_BAND = (0.25, 4)
+
+
+def _valuation_without_cap(val, info_cap):
+    """D-01c. Tabla que trae medidas pero no la capitalización (`val` de parse_valuation_measures(df, require_cap=False)) -> (tabla
+    utilizable sin `market_cap`, o {}; nota para el log o None). Vale solo si `info` tiene capitalización y queda alguna medida núcleo.
+    Plausibilidad: un EV de la tabla fuera de la banda EV/cap de `info` se descarta, y con él EV/EBITDA y EV/Revenue de la tabla (Yahoo
+    los calcula con ese EV). Nunca se calcula una razón mezclando la tabla con `info`."""
+    if not val or "market_cap" in val or not _val_usable(val, info_cap):
+        return {}, None
+    out, note = dict(val), None
+    ev = out.get("enterprise_value")
+    if ev is not None and not (_EV_CAP_BAND[0] < ev / info_cap < _EV_CAP_BAND[1]):
+        for k in ("enterprise_value", "ev_ebitda", "ev_revenue"):
+            out.pop(k, None)
+        note = (f"EV de la tabla ({ev / info_cap:.1f}x la capitalización de info) no es creíble: no se publica EV, EV/EBITDA ni "
+                f"EV/Revenue de la tabla")
+    if not _val_usable(out, info_cap):
+        return {}, note
+    return out, note
+
+
+# --- Valoración desde `info` (FIXES_VALORACION_DESDE_INFO). Sonda real del 12-12-2026: la tabla `trailing` solo trae EV/Revenue y
+# EV/EBITDA (y con semanas de retraso); `info` trae las nueve medidas, actuales y coherentes con su propio precio, salvo en los ADR
+# (cotizan en una moneda y reportan en otra: Yahoo mezcla ambas). Criterio del dueño: se publica lo que Yahoo sirve, tal cual; NUNCA se
+# calcula ni se deriva una medida (ni P/E = precio/BPA, ni EV = razón x EBITDA, ni conversiones de divisa). Lo que no es coherente: «—».
+_INFO_VALUATION_SRC = (("market_cap", "marketCap"), ("enterprise_value", "enterpriseValue"), ("pe_trailing", "trailingPE"),
+                       ("pe_forward", "forwardPE"), ("ev_ebitda", "enterpriseToEbitda"), ("peg", "pegRatio"),
+                       ("ps", "priceToSalesTrailing12Months"), ("pb", "priceToBook"), ("ev_revenue", "enterpriseToRevenue"))
+_EV_RATIOS = ("ev_ebitda", "ev_revenue")
+
+
+def parse_info_valuation(info):
+    """Las nueve medidas de valoración de `Ticker.info`, tal cual (mismos filtros que la tabla y que parse_stock_profile: capitalización
+    > 0, EV != 0, razones en (0, 10000) redondeadas a 2 decimales). Solo lectura: ninguna medida se obtiene de otras. {} si no es dict."""
+    out = {}
+    if not isinstance(info, dict):
+        return out
+    for key, src in _INFO_VALUATION_SRC:
+        v = info.get(src)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            continue
+        if key == "market_cap":
+            if v > 0:
+                out[key] = int(v)
+        elif key == "enterprise_value":
+            if v != 0:
+                out[key] = int(v)
+        elif 0 < v < 10000:
+            out[key] = round(float(v), 2)
+    return out
+
+
+def _info_currency(info, key):
+    """Código de divisa de `info[key]` TAL CUAL (3 letras; sin pasar a mayúsculas: «GBp», peniques, no es «GBP»), o None."""
+    v = info.get(key) if isinstance(info, dict) else None
+    if isinstance(v, str) and re.fullmatch(r"[A-Za-z]{3}", v.strip()):
+        return v.strip()
+    return None
+
+
+def decide_valuation(info, table):
+    """Medidas de valoración que se publican para un símbolo cuyo `info` trae alguna medida además de la capitalización.
+    `table`: lo que parse_valuation_measures(df, require_cap=False) sacó de la tabla (puede venir vacío o a medias).
+    -> (medidas publicadas, origen, notas para el log). Pura; nunca calcula una medida a partir de otras.
+      * Lo que `info` trae se publica tal cual; una medida que `info` no trae y la tabla sí, la de la tabla tal cual; si ninguna la trae, «—».
+      * Banda EV/capitalización (0,25-4): un EV fuera de ella no se publica, y con él las razones EV/EBITDA y EV/Revenue de la MISMA
+        fuente (Yahoo las calcula con ese EV); lo descartado no se rellena desde la otra fuente. Un EV sin capitalización no se publica.
+      * ADR (`currency` y `financialCurrency` presentes y distintas, sin pasar a mayúsculas: «GBp» != «GBP»): solo la capitalización
+        (de `info`; de la tabla si `info` no la trae) y EV/EBITDA y EV/Revenue de la tabla (si la tabla trae un EV fuera de banda, tampoco).
+      * Falta `currency` o `financialCurrency` (C): como misma moneda, con la banda y una nota.
+    Origen: "info", "mismatch" (ADR) o "unknown_currency" (C)."""
+    iv = parse_info_valuation(info)
+    table = table if isinstance(table, dict) else {}
+    notes = []
+    quote_cur, fin_cur = _info_currency(info, "currency"), _info_currency(info, "financialCurrency")
+    if quote_cur and fin_cur and quote_cur != fin_cur:
+        # B (ADR): `info` mezcla el precio (una moneda) con los estados (otra): su P/E, P/E forward, PEG, P/S, P/B y EV no son coherentes
+        # y NO se publican. Sí la capitalización (no depende de los estados) y EV/EBITDA y EV/Revenue de la tabla (Yahoo los calcula bien).
+        out = {}
+        if "market_cap" in iv:
+            out["market_cap"] = iv["market_cap"]
+        elif "market_cap" in table:
+            out["market_cap"] = table["market_cap"]
+        tev, cap = table.get("enterprise_value"), out.get("market_cap")
+        if tev is not None and cap and not (_EV_CAP_BAND[0] < tev / cap < _EV_CAP_BAND[1]):
+            notes.append(f"EV de la tabla ({tev / cap:.1f}x la capitalización) no es creíble: no se publica EV/EBITDA ni EV/Revenue")
+        else:
+            out.update({k: table[k] for k in _EV_RATIOS if k in table})
+        notes.append(f"monedas distintas (cotiza en {quote_cur}, reporta en {fin_cur}): no se publican P/E, P/E forward, PEG, P/S, P/B "
+                     f"ni EV de info; EV/EBITDA y EV/Revenue solo de la tabla")
+        return out, "mismatch", notes
+    out = dict(iv)
+    src = {k: "info" for k in out}
+    for key, _ in _VALUATION_LABELS:
+        if key not in out and key in table:
+            out[key], src[key] = table[key], "tabla"
+    ev, cap = out.get("enterprise_value"), out.get("market_cap")
+    if ev is not None and not cap:
+        # Como parse_stock_profile de siempre: un EV sin capitalización no se publica (no hay con qué contrastarlo). No es prueba de
+        # incoherencia, así que las razones se quedan.
+        out.pop("enterprise_value")
+        notes.append(f"EV de {src['enterprise_value']} sin capitalización con que contrastarlo: no se publica el EV")
+    elif ev is not None and not (_EV_CAP_BAND[0] < ev / cap < _EV_CAP_BAND[1]):
+        bad = src["enterprise_value"]
+        for k in ("enterprise_value",) + _EV_RATIOS:
+            if src.get(k) == bad:
+                out.pop(k, None)
+        notes.append(f"EV de {bad} ({ev / cap:.1f}x la capitalización) no es creíble: no se publica EV, EV/EBITDA ni EV/Revenue de {bad}")
+    filled = [_VALUATION_SHORT[k] for k, _ in _VALUATION_LABELS if src.get(k) == "tabla" and k in out]
+    if filled:
+        notes.append("info no trae " + ", ".join(filled) + ": se toma de la tabla tal cual")
+    if quote_cur and fin_cur:
+        return out, "info", notes
+    # C: falta una de las dos divisas: no se puede saber si es un ADR. Se trata como misma moneda (la banda EV/cap ya se ha aplicado).
+    missing = " ni ".join(k for k, v in (("currency", quote_cur), ("financialCurrency", fin_cur)) if not v)
+    notes.append(f"info sin {missing}: se trata como misma moneda (banda EV/cap activa); si es un ADR, P/E y P/B pueden mezclar monedas")
+    return out, "unknown_currency", notes
+
+
+# --- Diagnóstico de la tabla (D-01). yfinance 1.7.0 TRAGA las excepciones de la tabla (`YfConfig.debug.hide_exceptions = True` por
+# defecto: escribe «Failed to fetch valuation measures» y devuelve una tabla vacía) y una respuesta 200 sin series útiles sale vacía sin
+# ningún mensaje. Para saber por qué falla sin parchear yfinance:
+# * la llamada a la tabla se hace con `hide_exceptions = False` SOLO durante esa llamada (se restaura en `finally`): un 429, un timeout o
+#   un cuerpo no JSON llegan aquí como excepción y se clasifican;
+# * una vez por run, el código HTTP y las claves de primer nivel de la respuesta del primer símbolo se leen de la MISMA caché lru que usa
+#   yfinance (`YfData.cache_get`, misma URL y parámetros): es un acierto de caché, no una petición nueva (se comprueba con cache_info y,
+#   si no lo fuese, se dice en la línea). No se imprimen valores, cuerpo, crumb, cookies ni cabeceras.
+VALUATION_REASONS = ("vacía", "sin Market Cap", "sin medida núcleo")   # + "excepción:<clase>"
+_VAL_DIAG_DONE = False
+
+
+@contextlib.contextmanager
+def _yf_raise_exceptions():
+    """`yf.config.debug.hide_exceptions = False` durante el bloque y restaurado al salir, pase lo que pase. Sin `yf.config` (otra
+    versión de yfinance) no hace nada."""
+    dbg = getattr(getattr(yf, "config", None), "debug", None)
+    if dbg is None:
+        yield
+        return
+    prev = dbg.hide_exceptions
+    dbg.hide_exceptions = False
+    try:
+        yield
+    finally:
+        dbg.hide_exceptions = prev
+
+
+def _valuation_reason(df, val):
+    """Motivo en clase cerrada por el que la tabla no vale, o None si vale: «vacía» (sin filas o sin columna Current), «sin Market Cap»
+    (el parser no encontró una capitalización > 0) o «sin medida núcleo» (hay capitalización pero ni EV, ni P/E, ni EV/EBITDA)."""
+    if _val_usable(val):
+        return None
+    if df is None or getattr(df, "empty", True) or "Current" not in getattr(df, "columns", ()):
+        return "vacía"
+    return "sin Market Cap" if not val else "sin medida núcleo"
+
+
+def _valuation_request(t):
+    """URL y parámetros EXACTOS con los que yfinance 1.7.0 pide la tabla `trailing` (scrapers/quote.py, _fetch_valuation_measures):
+    hacen falta idénticos para que la lectura del diagnóstico sea un acierto de la caché lru y no una petición nueva."""
+    import pandas as pd
+    from yfinance.scrapers import quote as _yq
+    keys = list(_yq._VALUATION_MEASURE_LABELS.keys())
+    types = ",".join(f"trailing{k}" for k in keys)
+    period1 = int(datetime(2016, 12, 31).timestamp())
+    period2 = int(pd.Timestamp.now("UTC").ceil("D").timestamp())
+    sym = t.ticker
+    url = f"{_yq._BASE_URL_}/ws/fundamentals-timeseries/v1/finance/timeseries/{sym}"
+    return url, {"symbol": sym, "type": types, "period1": period1, "period2": period2}
+
+
+def _valuation_http_diag(t, symbol, exc=None):
+    """Una línea por run: código HTTP y claves de primer nivel (y del objeto `timeseries`/`finance`, más el nº de elementos de
+    `result`) de la respuesta de la tabla, sin valores. Si la llamada lanzó antes de tener respuesta (429, timeout), lo dice sin leer
+    nada: una excepción no queda en la caché y leerla sería una petición nueva. True si esta llamada fue la que imprimió (la del run)."""
+    global _VAL_DIAG_DONE
+    if _VAL_DIAG_DONE:
+        return False
+    _VAL_DIAG_DONE = True
+    head = f"  tabla de valoración (diagnóstico, 1 por run, {symbol}):"
+    if exc is not None and not isinstance(exc, ValueError):      # ValueError/JSONDecodeError = hubo respuesta (quedó en caché)
+        print(f"{head} sin respuesta (excepción:{type(exc).__name__})", file=sys.stderr)
+        return True
+    try:
+        from yfinance.data import YfData
+        url, params = _valuation_request(t)
+        before = YfData.cache_get.cache_info()
+        resp = t._data.cache_get(url, params=params)            # mismos argumentos (posicional + params) que yfinance: misma clave
+        after = YfData.cache_get.cache_info()
+        hit = after.hits > before.hits and after.misses == before.misses
+        parts = [f"HTTP {int(resp.status_code)}"]
+        try:
+            body = json.loads(resp.text)
+        except (TypeError, ValueError):
+            body = None
+        if isinstance(body, dict):
+            parts.append(f"claves {sorted(body)}")
+            for k in ("timeseries", "finance"):
+                inner = body.get(k)
+                if isinstance(inner, dict):
+                    res = inner.get("result")
+                    parts.append(f"{k}: claves {sorted(inner)}, result: " + (f"{len(res)} elementos" if isinstance(res, list) else type(res).__name__))
+        else:
+            parts.append("cuerpo no JSON")
+        parts.append("caché: sí" if hit else "caché: NO (se hizo 1 petición más)")
+        print(f"{head} " + "; ".join(parts), file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 - el diagnóstico nunca rompe el run
+        print(f"{head} no disponible ({type(e).__name__})", file=sys.stderr)
+    return True
+
+
+def _yf_clear_request_cache():
+    """Vacía la caché lru de peticiones de yfinance (`YfData.cache_get`, compartida por todos los Ticker: YfData es un singleton).
+    Sin esto, el reintento de la tabla NO pide nada (D-01b): un `Ticker` nuevo tiene su `Quote` vacío, pero la URL y los parámetros son
+    idénticos y la lru devuelve la misma respuesta. True si se pudo vaciar; nunca lanza."""
+    try:
+        from yfinance.data import YfData
+        YfData.cache_get.cache_clear()
+        return True
+    except Exception:  # noqa: BLE001 - otra versión de yfinance: el reintento será como antes, pero el run sigue
+        return False
+
+
 def fetch_stock_profile(symbol):
     """Yahoo: Ticker.info (profile, margins, balance sheet...) + the Valuation Measures table (market cap, EV, P/Es, EV/EBITDA)
-    -> parse + merge. {} on total failure (caller falls back to the previous feed). The valuation table failing alone is not
-    fatal: `info` figures are used and the `_valuation` marker says so (popped by attach_profiles, logged, never published)."""
+    -> parse + merge. Valuation: decide_valuation when `info` carries any measure besides the market cap (FIXES_VALORACION_DESDE_INFO),
+    else the table path (merge_valuation, D-01/D-01c) unchanged. {} on total failure (caller falls back to the previous feed). The valuation table failing alone is not
+    fatal: `info` figures are used and the `_valuation` marker says so (popped by attach_profiles, logged, never published);
+    `_valuation_reason` carries the closed-class reason of the last attempt (also popped, never published)."""
     if _budget_exhausted(_DEADLINE) or _YF_ABANDONED:
         return {}
     for i in range(2):
         try:
             _yf_pace()
             t = yf.Ticker(symbol)
-            prof = parse_stock_profile(t.info)
+            info = t.info
+            prof = parse_stock_profile(info)
             _yf_ok()
             if prof:
-                val = {}
+                val, reasons, present, nocap, table = {}, [], (), False, {}
                 for j in range(2):   # the table is a separate request: one retry before falling back to `info`
+                    df = None
                     try:
+                        if j:
+                            # 2.º intento de verdad (D-01b): Ticker nuevo (Quote sin la tabla guardada) Y caché lru vacía (misma URL).
+                            _yf_clear_request_cache()
+                            t = yf.Ticker(symbol)
                         _yf_pace()
-                        val = parse_valuation_measures(t.get_valuation_measures(freq="trailing", periods=0))
-                        if _val_usable(val):
+                        with _yf_raise_exceptions():
+                            df = t.get_valuation_measures(freq="trailing", periods=0)
+                        if _valuation_http_diag(t, symbol):
+                            _valuation_measures_diag(df, symbol)
+                        present = _valuation_present(df)
+                        full = parse_valuation_measures(df, require_cap=False)
+                        table = full
+                        val = full if "market_cap" in full else {}     # == parse_valuation_measures(df): el motivo, como siempre
+                        why = _valuation_reason(df, val)
+                        if why is None:
+                            break
+                        if why == "sin Market Cap":
+                            # D-01c: Yahoo da las medidas pero no la capitalización -> las de la tabla + la cap de info (solo para decidir)
+                            nc, note = _valuation_without_cap(full, prof.get("market_cap"))
+                            if note:
+                                print(f"  ! {symbol}: {note}", file=sys.stderr)
+                            if nc:
+                                val, nocap = nc, True
+                                break
+                        reasons.append(why)
+                        if why != "vacía":
+                            # D-01c: Yahoo respondió con series (sin cap o sin núcleo): pedir lo mismo otra vez da lo mismo y cuesta una
+                            # petición real por símbolo. Solo se reintenta una respuesta vacía o una excepción (salvo 429, abajo).
                             break
                     except YahooStop:
-                        val = {}
+                        val, table = {}, {}
                         break
                     except Exception as e:
-                        print(f"  ! valuation table attempt {j + 1} failed for {symbol}: {type(e).__name__}: {e}", file=sys.stderr)
+                        if _valuation_http_diag(t, symbol, e):
+                            _valuation_measures_diag(None, symbol)
+                        present, table = (), {}
+                        reasons.append(f"excepción:{type(e).__name__}")
+                        val = {}
                         if _is_rate_limit(e):
-                            _yf_rate_limited(symbol, pause=False)    # se cuenta (puede abandonar Yahoo); el reintento ya espera abajo
-                    val = {}
+                            # Un 429 de la tabla cuenta para el abandono de Yahoo como cualquier otro. No se reintenta: repetir 1 s después
+                            # de un 429 no sirve (BE-08) y la pausa larga (30-60 s) por una tabla que tiene respaldo (info) no compensa.
+                            _yf_rate_limited(symbol, pause=False)
+                            break
                     if j == 0:
                         time.sleep(random.uniform(0.5, 1.5))
-                if val:
-                    old_ev, old_mc = prof.get("enterprise_value"), prof.get("market_cap")
-                    new_ev, new_mc = val.get("enterprise_value"), val.get("market_cap")
-                    if old_ev and new_ev and not (0.8 < old_ev / new_ev < 1.25):
-                        print(f"  ~ {symbol}: EV de info ({old_ev:,}) != tabla de valoración ({new_ev:,}): se usa la tabla (la que muestra Yahoo)", file=sys.stderr)
-                    if old_mc and new_mc and not (0.9 < old_mc / new_mc < 1.1):
-                        print(f"  ~ {symbol}: capitalización de info ({old_mc:,}) != tabla de valoración ({new_mc:,}): se usa la tabla", file=sys.stderr)
+                info_val = parse_info_valuation(info)
+                source = None
+                if any(k in info_val for k, _ in _VALUATION_LABELS if k != "market_cap"):
+                    # `info` trae medidas de valoración (FIXES_VALORACION_DESDE_INFO): se publica lo que sirve Yahoo, sin calcular nada.
+                    if reasons and not _val_usable(val):
+                        print(f"  ! tabla de valoración {symbol}: {' / '.join(reasons)}: se usan las cifras de info", file=sys.stderr)
+                    pub, source, notes = decide_valuation(info, table)
+                    for n in notes:
+                        print(f"  ~ valoración {symbol}: {n}", file=sys.stderr)
+                    for k, _ in _VALUATION_LABELS:
+                        prof.pop(k, None)
+                    prof.update(pub)
+                    cur = info.get("currency")
+                    if "market_cap" in prof and isinstance(cur, str) and re.fullmatch(r"[A-Za-z]{3}", cur.strip()):
+                        prof["cap_currency"] = cur.strip().upper()
+                    else:
+                        prof.pop("cap_currency", None)
                 else:
-                    # No table: `info` is all there is, and its EV is known to be wrong for some ADRs. An EV (and the EV/EBITDA derived
-                    # from it) that does not fit the market cap is never published.
-                    mc, ev = prof.get("market_cap"), prof.get("enterprise_value")
-                    if mc and ev and not (0.25 < ev / mc < 4):
-                        prof.pop("enterprise_value", None)
-                        prof.pop("ev_ebitda", None)
-                        print(f"  ! {symbol}: sin tabla de valoración y el EV de info ({ev / mc:.1f}x la capitalización) no es creíble: no se publica EV ni EV/EBITDA", file=sys.stderr)
-                prof = merge_valuation(prof, val)
-                prof["_valuation"] = _val_usable(val)
+                    # D: `info` no trae ninguna medida (salvo, quizá, la capitalización): la vía de siempre (D-01/D-01c), tal cual.
+                    if nocap:
+                        print(f"  ~ tabla de valoración {symbol}: tabla sin cap: EV/P-E de la tabla + cap de info", file=sys.stderr)
+                    elif reasons and not _val_usable(val):
+                        print(f"  ! tabla de valoración {symbol}: {' / '.join(reasons)}: se usan las cifras de info", file=sys.stderr)
+                    if val:
+                        old_ev, old_mc = prof.get("enterprise_value"), prof.get("market_cap")
+                        new_ev, new_mc = val.get("enterprise_value"), val.get("market_cap")
+                        if old_ev and new_ev and not (0.8 < old_ev / new_ev < 1.25):
+                            print(f"  ~ {symbol}: EV de info ({old_ev:,}) != tabla de valoración ({new_ev:,}): se usa la tabla (la que muestra Yahoo)", file=sys.stderr)
+                        if old_mc and new_mc and not (0.9 < old_mc / new_mc < 1.1):
+                            print(f"  ~ {symbol}: capitalización de info ({old_mc:,}) != tabla de valoración ({new_mc:,}): se usa la tabla", file=sys.stderr)
+                    else:
+                        # No table: `info` is all there is, and its EV is known to be wrong for some ADRs. An EV (and the EV/EBITDA derived
+                        # from it) that does not fit the market cap is never published.
+                        mc, ev = prof.get("market_cap"), prof.get("enterprise_value")
+                        if mc and ev and not (0.25 < ev / mc < 4):
+                            prof.pop("enterprise_value", None)
+                            prof.pop("ev_ebitda", None)
+                            print(f"  ! {symbol}: sin tabla de valoración y el EV de info ({ev / mc:.1f}x la capitalización) no es creíble: no se publica EV ni EV/EBITDA", file=sys.stderr)
+                    prof = merge_valuation(prof, val, cap_from_info=nocap)
+                prof["_valuation"] = _val_usable(val, prof.get("market_cap") if nocap else None)
+                prof["_valuation_nocap"] = bool(nocap and prof["_valuation"])   # tabla sin cap + cap de info (D-01c); nunca se publica
+                prof["_valuation_reason"] = None if prof["_valuation"] else (reasons[-1] if reasons else None)
+                prof["_valuation_measures"] = present   # medidas con valor en `Current` del último DataFrame (D-01c); nunca se publica
+                prof["_valuation_source"] = source      # "info" o None (vía de la tabla, D); nunca se publica
+                prof["_valuation_info"] = tuple(k for k, _ in _VALUATION_LABELS if k in info_val)   # lo que trajo info; nunca se publica
                 return prof
         except YahooStop:
             return {}
@@ -843,7 +1316,7 @@ def _profile_warnings(symbol, new, old):
     return msgs
 
 
-_LAST_VALUATION = {"table": 0, "fresh": 0}   # filled by attach_profiles: how many fresh profiles got Yahoo's valuation table
+_LAST_VALUATION = {"table": 0, "table_nocap": 0, "fresh": 0, "reused": 0, "from_info": 0, "mismatch": 0, "unknown_currency": 0}   # filled by attach_profiles: fresh / reused profiles and how many fresh got the table
 
 
 def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_streak=5):
@@ -854,7 +1327,12 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
     prev_by_sym = {s.get("symbol"): s for s in ((prev or {}).get("stocks") or []) if isinstance(s, dict)}
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     global _LAST_VALUATION
-    streak, fresh, kept, val_ok = 0, 0, 0, 0
+    streak, fresh, kept, val_ok, val_nocap = 0, 0, 0, 0, 0
+    src_n = {"info": 0, "mismatch": 0, "unknown_currency": 0}       # FIXES_VALORACION_DESDE_INFO: de dónde sale la valoración publicada
+    info_has = {k: 0 for k, _ in _VALUATION_LABELS}                  # perfiles frescos cuyo `info` trae cada medida
+    why = {r: 0 for r in VALUATION_REASONS}
+    why["excepción"] = 0
+    meas = {k: 0 for k, _ in _VALUATION_LABELS}   # D-01c: cuántos perfiles frescos traen cada medida en la tabla
     for s in stocks:
         prof = {}
         old = prev_by_sym.get(s.get("symbol")) or {}
@@ -872,6 +1350,20 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
         if prof:
             if prof.pop("_valuation", None):
                 val_ok += 1
+            if prof.pop("_valuation_nocap", None):
+                val_nocap += 1
+            for k in prof.pop("_valuation_measures", None) or ():
+                if k in meas:
+                    meas[k] += 1
+            src = prof.pop("_valuation_source", None)
+            if src in src_n:
+                src_n[src] += 1
+            for k in prof.pop("_valuation_info", None) or ():
+                if k in info_has:
+                    info_has[k] += 1
+            reason = prof.pop("_valuation_reason", None)
+            if reason:
+                why["excepción" if reason.startswith("excepción:") else reason] += 1
             _profile_warnings(s.get("symbol"), prof, old)
             s.update(prof)
             s["profile_as_of"] = today
@@ -891,12 +1383,25 @@ def attach_profiles(stocks, prev=None, fetch=fetch_stock_profile, max_fail_strea
                 s["profile_as_of"] = old["profile_as_of"]
             kept += 1
     print(f"  profiles: {fresh} fresh, {kept} reused from the previous feed, {len(stocks) - fresh - kept} without data")
-    print(f"  valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): {val_ok} of {fresh} fresh profiles" + ("" if val_ok == fresh else "  <-- the rest use Ticker.info figures, which can be wrong for ADRs"))
+    print(f"  valuation table (Yahoo's Statistics page: market cap, EV, P/E, EV/EBITDA): {val_ok} of {fresh} fresh profiles" + ("" if val_ok == fresh else "  <-- the rest have no usable table: Ticker.info and the «valoración» line below say what is published"))
     # Per-field coverage, so the log shows at a glance whether Yahoo is returning each metric (a field that drops to 0
     # across the board means Yahoo renamed it). Missing values are normal for banks / loss-makers / foreign listings.
-    _LAST_VALUATION = {"table": val_ok, "fresh": fresh}
-    cov = ", ".join(f"{k} {sum(1 for s in stocks if k in s)}" for k in PROFILE_FIELDS if k not in ("cap_currency", "financial_currency"))
-    print(f"  profile coverage (of {len(stocks)} stocks): {cov}")
+    from_info = src_n["info"] + src_n["unknown_currency"]
+    _LAST_VALUATION = {"table": val_ok, "table_nocap": val_nocap, "fresh": fresh, "reused": kept,
+                       "from_info": from_info, "mismatch": src_n["mismatch"], "unknown_currency": src_n["unknown_currency"]}
+    print(f"  tabla: {val_ok}/{len(stocks)} (vacías {why['vacía']}, sin cap {why['sin Market Cap']}, sin núcleo {why['sin medida núcleo']}, "
+          f"excepciones {why['excepción']})"
+          # FIXES_VALORACION_DESDE_INFO: «EV/P-E de la tabla + cap de info» solo es verdad en la vía D; qué se publica lo dice «valoración»
+          + (f"; {val_nocap} de ellas sin cap en la tabla (qué se publica: línea «valoración»)" if val_nocap else ""))
+    print("  tabla, medidas con valor: " + ", ".join(f"{_VALUATION_SHORT[k]} {n}/{len(stocks)}" for k, n in meas.items()))
+    print(f"  valoración: {from_info} de {fresh} perfiles frescos desde info ({src_n['unknown_currency']} de ellos sin divisa de cotización "
+          f"o de reporte); {src_n['mismatch']} ADR con monedas distintas (solo capitalización de info + EV/EBITDA y EV/Revenue de la "
+          f"tabla); {fresh - from_info - src_n['mismatch']} por la vía de la tabla (info sin medidas)")
+    # Cobertura de lo PUBLICADO (tras decidir, sobre todas las acciones, frescas y reutilizadas) y, para las medidas de valoración, entre
+    # paréntesis cuántos perfiles frescos traían la medida en `info`: así un hueco entre lo que Yahoo sirve y lo publicado se ve aquí.
+    cov = ", ".join(f"{k} {sum(1 for s in stocks if k in s)}" + (f" (info {info_has[k]})" if k in info_has else "")
+                    for k in PROFILE_FIELDS if k not in ("cap_currency", "financial_currency"))
+    print(f"  profile coverage (of {len(stocks)} stocks): {cov}  [valuation: published (info brought it, fresh profiles)]")
     return stocks
 
 
@@ -1655,7 +2160,10 @@ def compute_fund_analytics(proxy_symbol):
     try:
         # "max" y no "10y": con "10y" Yahoo devuelve unos días MENOS de 10 años y la rentabilidad a 10 años salía vacía (nearest_price
         # no encuentra precio anterior a la fecha objetivo). Luego se recortan las rentabilidades anuales a los últimos 10 años naturales.
-        hist = yf_history(proxy_symbol, period="max", interval="1d")
+        # La misma serie (mismos argumentos de yf_history) que attach_histories descargó en este run para el gráfico: se reutiliza (AX-08).
+        hist = _FULL_SERIES.get(proxy_symbol)
+        if hist is None:
+            hist = yf_history(proxy_symbol, period="max", interval="1d")
         hist = hist.dropna(subset=["Close"])
         if hist.empty or len(hist) < 30:
             return {}
@@ -2229,14 +2737,37 @@ def compute_health(data, today=None):
     return {
         "stale_symbols": sorted(set(stale))[:40],
         "history_reused": sorted(set(hist_reused))[:40],
+        # fresh/reused (D-03): el sanity-check compara la tabla con los perfiles FRESCOS (los reutilizados no la piden).
         "profiles": {"stocks": len(stocks), "with_data": with_profile,
+                     "fresh": int(_LAST_VALUATION.get("fresh", 0)), "reused": int(_LAST_VALUATION.get("reused", 0)),
                      "valuation_table": int(_LAST_VALUATION.get("table", 0)),
+                     # D-01c: de esas, cuántas sin capitalización en la tabla (cifras de la tabla + capitalización de info)
+                     "valuation_table_nocap": int(_LAST_VALUATION.get("table_nocap", 0)),
+                     # FIXES_VALORACION_DESDE_INFO: perfiles frescos con la valoración de info (incluye los de divisa desconocida), ADR con
+                     # monedas distintas (solo cap + razones EV de la tabla) y, de los de info, los que no traían alguna de las dos divisas
+                     "valuation_from_info": int(_LAST_VALUATION.get("from_info", 0)),
+                     "valuation_currency_mismatch": int(_LAST_VALUATION.get("mismatch", 0)),
+                     "valuation_currency_unknown": int(_LAST_VALUATION.get("unknown_currency", 0)),
                      "oldest_days": max(ages) if ages else None,
                      "older_than_7d": sum(1 for a in ages if a > 7)},
     }
 
 
 def main():
+    # FIXES_FETCH_FASE1 (AX-06/AX-10): caché de zona horaria persistente (si el workflow la da) y recuento de peticiones HTTP reales a Yahoo.
+    # Ninguna de las dos cambia lo publicado: la primera ahorra peticiones, la segunda solo escribe una línea en el log.
+    cache_dir = configure_yf_cache()
+    tz0 = tz_cache_size(cache_dir)
+    if cache_dir:
+        print(f"Caché de zona horaria de yfinance: {tz0 if tz0 is not None else 0} símbolos al empezar")
+    with YahooHttpCount() as yhttp:
+        _main()
+    tz1 = tz_cache_size(cache_dir) if cache_dir else None
+    print(f"Yahoo HTTP: {yhttp.total} peticiones reales ({yhttp.summary()}); {_YF_REQS} llamadas con ritmo"
+          + (f"; caché de zona horaria: {tz0 or 0} -> {tz1 if tz1 is not None else '?'} símbolos" if cache_dir else "; sin caché de zona horaria persistente"))
+
+
+def _main():
     prev = _load_prev_feed()
     print("Fetching indices...")
     indices = build_list(INDICES, prev.get("indices"))
@@ -2314,7 +2845,10 @@ def main():
           f"{len(h['history_reused'])} con histórico reutilizado {h['history_reused'] or ''}; "
           f"perfiles: {h['profiles']['with_data']}/{h['profiles']['stocks']} con datos, el más antiguo de {h['profiles']['oldest_days']} días, "
           f"{h['profiles']['older_than_7d']} con más de 7 días; "
-          f"tabla de valoración de Yahoo: {h['profiles']['valuation_table']}/{h['profiles']['with_data']}")
+          f"tabla de valoración de Yahoo: {h['profiles']['valuation_table']}/{h['profiles']['with_data']} "
+          f"(sin cap en la tabla: {h['profiles']['valuation_table_nocap']}); valoración desde info: "
+          f"{h['profiles']['valuation_from_info']} (sin divisa: {h['profiles']['valuation_currency_unknown']}), ADR con monedas distintas: "
+          f"{h['profiles']['valuation_currency_mismatch']}")
     data = sanitize_for_json(data)
 
     with open("data.json", "w") as f:

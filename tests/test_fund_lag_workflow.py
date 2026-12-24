@@ -41,16 +41,24 @@ def write_jobs(w):
 
 
 # ------------------------------------------------------------------ disparadores
-def test_solo_schedule_y_workflow_dispatch():
-    assert set(triggers()) == {"schedule", "workflow_dispatch"}
+# REQUISITO CAMBIADO (D-06, dic-2026): el experimento terminó el 2026-11-25 (autolímite de 7 días; `probe-data` con 160 líneas) y el cron
+# seguía lanzando 6 runs al día que instalaban yfinance para no medir nada. El disparador `schedule` queda COMENTADO (reversible) y solo
+# queda la ruta manual. Antes: test_solo_schedule_y_workflow_dispatch y test_seis_ejecuciones_al_dia_en_horas_no_en_punto.
+COMMENTED_CRON = "#    - cron: '17 6,9,12,15,18,21 * * *'"
 
 
-def test_seis_ejecuciones_al_dia_en_horas_no_en_punto():
-    crons = [e["cron"] for e in triggers()["schedule"]]
-    assert crons == ["17 6,9,12,15,18,21 * * *"]
-    minute, hours, dom, mon, dow = crons[0].split()
-    assert minute == "17" and [int(h) for h in hours.split(",")] == [6, 9, 12, 15, 18, 21] and (dom, mon, dow) == ("*", "*", "*")
-    assert minute not in ("0", "15", "30", "45")
+def test_D06_sin_schedule_solo_ruta_manual():
+    assert set(triggers()) == {"workflow_dispatch"}                 # NO hay ningún disparador automático
+
+
+def test_D06_el_cron_queda_comentado_tal_cual_y_con_el_porque():
+    txt = FILE.read_text(encoding="utf-8")
+    lines = txt.splitlines()
+    assert sum(1 for ln in lines if ln.strip() == COMMENTED_CRON.strip()) == 1          # reactivar = descomentar 2 líneas
+    assert sum(1 for ln in lines if ln.strip() == "#  schedule:") == 1
+    assert "2026-11-25" in txt and "probe-data" in txt and "160 líneas" in txt and "REACTIVAR" in txt
+    minute, hours = COMMENTED_CRON.split("'")[1].split()[:2]
+    assert minute not in ("0", "15", "30", "45") and [int(h) for h in hours.split(",")] == [6, 9, 12, 15, 18, 21]
 
 
 def test_hay_ruta_manual():
@@ -145,7 +153,7 @@ def test_d44_sigue_igual_este_workflow_no_aporta_ningun_secreto():
     for f in WF.glob("*.yml"):
         used |= set(re.findall(r"secrets\.([A-Za-z0-9_]+)", f.read_text(encoding="utf-8")))
     assert used == {"FRED_API_KEY", "HC_UPDATE_URL", "HC_SUPABASE_URL", "HC_UPDATE_V2_URL", "PERSONAL_FEED_TOKEN", "HEALTHCHECK_PERSONAL_NAV_URL",
-                    "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "PROBE_ISINS"}
+                    "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "PROBE_ISINS", "PRIVATE_DENYLIST"}         # REQUISITO CAMBIADO (R-01): + PRIVATE_DENYLIST (ci.yml)
     assert "secrets." not in FILE.read_text(encoding="utf-8")
 
 

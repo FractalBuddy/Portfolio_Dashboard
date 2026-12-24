@@ -70,8 +70,8 @@ Qué cambia respecto al feed actual (auditoría 08, BE-01..BE-09):
 | | Feed actual (`update-data.yml`) | Feed v2 (`publish-feed-v2.yml`) |
 |---|---|---|
 | Publicación | rama `data` (force-push) + jsDelivr | GitHub Pages con `actions/deploy-pages` (artefacto; **ningún commit a ninguna rama**) |
-| Forma | un `data.json` de ~10 MB | un fichero por símbolo: `index.json`, `s/<SYM>/latest.json`, `s/<SYM>/d/<AAAA>.json`, `s/<SYM>/i.json`, `crypto/latest.json`, `macro.json`, `news.json`, `health.json`, `manifest.json` (formato 1) y, aditivo, `manifest-root.json` + `s/<SYM>/manifest.json` (formato 2, por trozos; contrato §3) |
-| Contenido | llevaba `your_funds` y listas del dueño (ya no, desde el cierre del corte) | **genérico**: `registry.json` (242 símbolos públicos y neutros). Lo del dueño va a Supabase |
+| Forma | un `data.json` de ~10 MB | un fichero por símbolo: `index.json`, `s/<SYM>/latest.json`, `s/<SYM>/d/<AAAA>.json`, `s/<SYM>/i.json`, `crypto/latest.json`, `macro.json`, `news.json`, `health.json`, `manifest.json` (formato 1) y, aditivo, `manifest-root.json` + `s/<SYM>/manifest.json` (formato 2, por trozos; contrato §3); desde IMPL2, también aditivos, `s/<SYM>/p.json` (estadísticas de acciones), `crypto/h/<id>.json` + `crypto/h-manifest.json` (historial cripto propio) y `crypto/altcoin_season.json` (en sombra) |
+| Contenido | llevaba `your_funds` y listas del dueño (ya no, desde el cierre del corte) | **genérico**: `registry.json` (358 filas públicas y neutras: 357 activas —339 de Yahoo y 18 cripto— y `ROG.SW` en `dormant`; tras la activación del tramo 1 del 14-12-2026, ver `docs/AMPLIAR_UNIVERSO.md`). Lo del dueño va a Supabase |
 | Divisa | `price` sin divisa | `currency` + `unit` (+ `price_unit_divisor`) explícitos; `GBp` ≠ `GBP`; sin divisa/unidad verificada no se publica |
 | Histórico | `max` entero en cada run | **incremental**: ~1 mes por símbolo y run, fusionado por fecha; los años cerrados no se reescriben |
 | Símbolo muerto | 2 desaparecidos paran el run | no bloquea: `stale` hasta 30 días, `invalid`/`delisted`, reintento semanal |
@@ -105,7 +105,7 @@ cualquier sitio que los lleve: el arreglo está en el generador, que **descarta*
 y una línea `~ SÍMBOLO: n barras descartadas` en el log). Un símbolo que pierde más de 3 barras (o más del 1 %) se considera sospechoso y no se publica (`problems.suspect`, aviso en el
 resumen del run). Detalle en `docs/CONTRATO_FEED_V2.md` y `auditorias/FIXES_FEED_V2_NEG.md`.
 
-**Mediciones** (datos sintéticos del test `tests/test_feed_v2.py::test_medicion_...`, con el `registry.json` real: 224 símbolos de Yahoo, 49 hot / 153 warm / 22 cold;
+**Mediciones** (de noviembre, con el registro de entonces; las del registro de hoy están en `auditorias/FIXES_ACTIVAR_TRAMO1.md` § 3. Datos sintéticos del test `tests/test_feed_v2.py::test_medicion_...`, con el `registry.json` real: 224 símbolos de Yahoo, 49 hot / 153 warm / 22 cold;
 `V2_MEASURE=1 pytest -s tests/test_feed_v2.py -k medicion` las imprime):
 
 | Run | Llamadas a Yahoo | Tamaño total |
@@ -125,18 +125,23 @@ Además, en cada run: 1 llamada a CoinGecko (250 monedas), ~5 a FRED (con clave)
 2. **Settings → Environments → github-pages**: ese entorno suele restringir el despliegue a la rama por defecto (`main`); si lanzas el workflow desde otra rama, hay que permitirla ahí.
 3. *(Opcional)* **Secrets** (Settings → Secrets and variables → Actions): `HC_UPDATE_V2_URL` (check propio de Healthchecks; recomendado, para que el feed viejo y el nuevo
    no se tapen entre sí; si no existe se usa `HC_UPDATE_URL`) y `PERSONAL_FEED_TOKEN` (lo usa solo `personal-nav.yml`; ver «Datos propios»). `FRED_API_KEY` ya existe y se reutiliza.
-4. **`SUPABASE_URL` y `SUPABASE_PUBLISHABLE_KEY`**: los workflows las leen con `secrets.X || vars.X`. Hoy existen como *variables* (salen en **claro** en el log público del run); lo recomendado es crearlas como **secretos** con el mismo nombre
-   (GitHub los enmascara), borrar después las variables y rotar la clave publicable (runbook). Opcional: variable `FEED_V2_BASE_URL` (dominio propio, URL de la carpeta `/v2`, https).
+4. **`SUPABASE_URL` y `SUPABASE_PUBLISHABLE_KEY`**: **solo Secrets** (Settings → Secrets and variables → Actions → *Secrets*). Los workflows las leen con `secrets.X` y nada más
+   (revisión nov-2026, R-05: se quitó el respaldo `|| vars.X`, porque una *variable* sale en **claro** en el log público del run). Si aún existen como *variables*, bórralas: ya no se usan. Opcional: variable `FEED_V2_BASE_URL` (dominio propio, URL de la carpeta `/v2`, https).
 5. **Antes del primer run**, contrasta los SHA de las dos acciones nuevas (no se pudieron comprobar al escribir el workflow, BE-19):
    `gh api repos/actions/upload-pages-artifact/git/ref/tags/v3.0.1 --jq .object.sha` (debe ser `56afc609…`) y `gh api repos/actions/deploy-pages/git/ref/tags/v4.0.5 --jq .object.sha`
    (`d6db9016…`). Si Dependabot propone versiones nuevas, mejor.
 6. **Actions → «Publish feed v2» → Run workflow.** El primer run es «primer run» (404 en `manifest.json`) y solo publica ~80 símbolos (cupo de altas); lánzalo 2-3 veces seguidas
-   (o espera al cron) hasta que `health.json.counts.published` iguale a los símbolos de Yahoo del registro (224). Revisa `health.json.problems.unit_mismatch` (`{símbolo: {registro, yahoo}}`) y `problems.failed` (`{símbolo: motivo}`): las divisas/unidades del `registry.json` se
+   (o espera al cron) hasta que `health.json.counts.published` iguale a los símbolos de Yahoo activos del registro (339 desde la activación del tramo 1; el alta de los 99 últimos tarda 2 runs por el cupo de 80 descargas largas). Revisa `health.json.problems.unit_mismatch` (`{símbolo: {registro, yahoo}}`) y `problems.failed` (`{símbolo: motivo}`): las divisas/unidades del `registry.json` se
    escribieron sin acceso a Yahoo; un símbolo cuya divisa real no coincide **no se publica** hasta que se corrige su entrada (`currency`/`unit`).
 7. Cuando esté a tu gusto: **variable de repo `FEED_V2_ENABLED = true`** para que el cron programado empiece a funcionar (también el de `personal-nav.yml`; hasta entonces el cron no hace nada y el lanzamiento manual sí).
 8. **Cuando el sitio esté completo** (`health.json.counts.published` iguala a los símbolos de Yahoo del registro y el cliente ya lee de él): **variable de repo `FEED_V2_INITIALIZED = true`**. A partir de ahí un 404 en
    `manifest.json` (Pages caído o reiniciado, repo recreado) **deja de tratarse como «primer run»** y pasa a ser un fallo que impide publicar (con el 404 transitorio el sitio entero se reiniciaría con ~80 de 224 símbolos). Sin la
    variable, o con otro valor, el comportamiento es el de siempre. Si algún día hay que empezar de cero a propósito (repo nuevo), borra la variable o ponla a `false` antes del primer run.
+9. *(Opcional, ESCALA_V2)* **Caché del sitio anterior: variable de repo `FEED_USE_CACHE`.** El job `cache-site` guarda en la caché de Actions el sitio que se acaba de desplegar (años cerrados por
+   contenido; el resto por run) y el `fetch` siguiente lo restaura. Sin la variable (por defecto) va **en sombra**: el sitio se baja entero de Pages como siempre y el paso *Download previous site (full)*
+   escribe la línea `cache: modo=shadow estado=… aciertos=… bajados=… rechazados=… ausentes=… respaldo=…` con lo que habría ahorrado. Cuando esa línea diga `estado=al_dia` (o `cdn_desfasado`), `rechazados=0`
+   y `bajados` pequeño durante unos días, pon **`FEED_USE_CACHE = true`**: cada fichero de la caché se acepta solo si su longitud y su sha256 coinciden con el manifiesto, el resto se baja de Pages, y ante
+   cualquier fallo se repite la descarga entera desde Pages (`respaldo=si` y un `::warning::`). **`FEED_USE_CACHE = false`** lo apaga del todo (ni restaura ni guarda). Nada de lo publicado depende de ella.
 
 Un split legítimo (o retirar símbolos a propósito) hace saltar las reglas de continuidad del validador (es justo lo que protege del ×100): lanza el workflow una vez con **allow_regression**.
 
@@ -179,7 +184,7 @@ Lo que sigue describe sobre todo el job completo (`personal-nav.yml` lo era ante
   **último día hábil esperado** (el último día de lunes a viernes anterior a la fecha UTC del run: el lunes, el viernes; festivos desconocidos => se sigue visitando la ficha, nunca se da por «al día» por error).
   Sin ese campo, con una fecha inválida o futura, se visita la ficha (fallo cerrado). **Necesita que el SQL de `personal_watch_for_backend` devuelva `prev_nav_date_iso`** (ver el contrato §5); hasta entonces todo sigue como antes;
 * **gating**: igual que el resto, el cron solo corre con la variable de repo `FEED_V2_ENABLED = true` (el lanzamiento manual, *Run workflow*, funciona siempre), y el job solo corre sobre `refs/heads/main`;
-* **variables y secretos que usa**: `SUPABASE_URL` y `SUPABASE_PUBLISHABLE_KEY` se leen con `secrets.X || vars.X` (secreto si existe, variable si no; **recomendado: secretos**, que GitHub enmascara en el log público);
+* **variables y secretos que usa**: `SUPABASE_URL` y `SUPABASE_PUBLISHABLE_KEY` **solo como secretos** (`secrets.X`, que GitHub enmascara en el log público; sin respaldo a variables, R-05);
   variables `FEED_V2_ENABLED` y (opcional, solo NAV) `PERSONAL_NAV_FALLBACK_FULL`; secretos `PERSONAL_FEED_TOKEN` y (opcional, solo NAV)
   `HEALTHCHECK_PERSONAL_NAV_URL`. El token va solo en los pasos `watch` y `publish`, que ejecutan únicamente biblioteca
   estándar con `python3 -S`; el paso `build`, con código de terceros, no lo recibe;
@@ -223,7 +228,7 @@ Los **tres últimos pasos** de `personal-full.yml`, **después** de publicar, mi
 artefactos) y no cambia lo que ve ningún usuario.
 
 * **Interruptor y parámetros**: `config/yahoo_shadow.json` (versionado; no es una variable del repo). `enabled: false` (o revertir el commit que lo puso a `true`)
-  la apaga. Además: franjas UTC (`slots_utc`, por defecto 05-10 y 19-24: en la práctica los runs de 06:38 y 21:38), lecturas por día, tope propio de
+  la apaga. Además: franjas UTC (`slots_utc`, por defecto 00-12 y 12-24: como mucho una lectura por mitad del día natural UTC, ver S-01 en `auditorias/FIXES_REVISION_PUBLICO.md`), lecturas por día, tope propio de
   peticiones por run (`max_requests_per_run`, ≤ 80), umbrales de la puerta y el **canario** (`canary_isin`, que tiene que ser un ISIN de la lista genérica pública).
 * **Qué pide a Yahoo**: el canario primero (si falla, nada más) y, por fondo, una búsqueda por ISIN y un histórico de 5 días sin ajustar, con la misma pausa
   (≥ 1 s) y la misma parada ante un 429 que la sonda de fondos. Solo se aceptan símbolos `0P…` cuyo nombre en Yahoo cuadre con el del fondo; si no, «sin emparejar».
@@ -259,8 +264,10 @@ cachés (jsDelivr) o forks no se pueden recuperar.
 1. El dashboard lee de v2 (equivalencias en el contrato) y los datos propios de Supabase. **Hecho en el backend (bloque H1):** v1 ya no publica `your_funds` ni `news.positions` con contenido; el cliente
    (build ≥ 28b) los ignora.
 2. Queda por borrar `update-data.yml`, la rama `data`, `sanity_check.py` y sus tests, y de `fetch_market_data.py` las listas de nicho de `STOCKS` y las funciones de v1 que v2 no usa. **El módulo se queda**:
-   `feed_v2.py` reutiliza su lógica de Yahoo, FRED, CoinGecko, RSS e iShares (y `personal_v2.py`, la de iShares). Los tests que comprobaban que el registro público no lleva nada del dueño ya no leen listas del código:
-   usan huellas (`tests/privacy_guard.py`).
+   `feed_v2.py` reutiliza su lógica de Yahoo, FRED, CoinGecko, RSS e iShares (y `personal_v2.py`, la de iShares). Los tests que comprobaban que el registro público no lleva nada del dueño ya no leen listas del código.
+   La lista privada (proxies de sus fondos, cripto idiosincrática) **no está en el repo** ni como huella: `tests/test_privacidad_lista_privada.py` la lee del secreto
+   de Actions `PRIVATE_DENYLIST` (o de una variable de entorno local con ese nombre; entradas separadas por comas) y barre todo el árbol. Sin el secreto (PR de forks,
+   Dependabot, local sin la variable) esa comprobación sale **NO EJECUTADO** («skipped» con el motivo y un `::warning::` en CI), nunca aprobada.
 3. Se recrea el repo (BE-09) si se quiere borrar el pasado.
 
 ### Cambiar lo que se sigue en v2
@@ -358,7 +365,7 @@ Si Pages se reinició y devuelve 404 en `manifest.json`:
 La variable la pone el dueño **cuando confirma que el sitio está completo**; si alguna vez hay que empezar de cero a propósito, bórrala o ponla a `false` antes.
 
 **Workflow desactivado por GitHub (60 días sin actividad en un repo público) o a mano.** *Actions → el workflow → Enable workflow*; por API: `gh api -X PUT repos/<usuario>/<repo>/actions/workflows/<archivo>.yml/enable`.
-`keepalive.yml` solo reactiva `update-data.yml`; comprueba a mano los demás (`publish-feed-v2.yml`, `personal-nav.yml`, `personal-full.yml`, `supabase-keepalive.yml`). Un commit a `main` reinicia el contador. Comprueba que la variable
+`keepalive.yml` (semanal) reactiva todos los que GitHub haya desactivado por inactividad; los apagados a mano no los toca, y si se desactiva él mismo hay que reactivarlo a mano. Un commit a `main` reinicia el contador. Comprueba que la variable
 `FEED_V2_ENABLED` sigue en `true` (sin ella el cron no hace nada).
 
 **Healthchecks sin avisos.** El secreto debe empezar por `https://hc-ping.com/` (los workflows lo limpian y avisan con `::warning::` sin imprimir el valor). Para `personal-nav`, cualquier `https://` válido sirve.
@@ -385,7 +392,8 @@ publicable de Supabase (arriba) y, si algún día se usa el disparador externo, 
 
 * `keepalive.yml` (semanal): GitHub desactiva los workflows programados de un repo público tras 60 días sin actividad.
   Si el último commit de la rama por defecto tiene más de 30 días, añade un commit mínimo (una fecha en
-  `.github/keepalive`) y además reactiva `update-data.yml` por si estuviera desactivado. Con commits normales o merges
+  `.github/keepalive`). Un segundo job, con su propio permiso, reactiva cualquier workflow que GitHub haya
+  desactivado por inactividad (no los apagados a mano) y sale en rojo si no puede. Con commits normales o merges
   de Dependabot no hace nada. Que cuente como actividad para GitHub no está confirmado por su documentación:
   Healthchecks.io sigue siendo la red de seguridad.
 * `supabase-keepalive.yml` (cada 3 días, `37 3 */3 * *`): evita que el proyecto gratuito de Supabase se pause por
@@ -394,8 +402,8 @@ publicable de Supabase (arriba) y, si algún día se usa el disparador externo, 
   (404, 540... un proyecto pausado) fallan tras 3 intentos. Aborta si la clave configurada empieza por `sb_secret_`,
   contiene `service_role` o es un JWT con ese rol. Los logs solo muestran códigos HTTP.
   **Configuración** (Settings -> Secrets and variables -> Actions):
-  * pestaña *Secrets* (recomendado) o, si aún no existen, *Variables*: `SUPABASE_URL` (p. ej. `https://<ref>.supabase.co`) y `SUPABASE_PUBLISHABLE_KEY`
-    (`sb_publishable_...`; es pública por diseño, pero como *variable* sale en claro en el log; **nunca** pongas aquí la `sb_secret_` ni la `service_role`). Si existen las dos, manda el secreto;
+  * pestaña *Secrets* (**solo** ahí; las *Variables* ya no se leen, R-05): `SUPABASE_URL` (p. ej. `https://<ref>.supabase.co`) y `SUPABASE_PUBLISHABLE_KEY`
+    (`sb_publishable_...`; es pública por diseño, pero como *variable* saldría en claro en el log; **nunca** pongas aquí la `sb_secret_` ni la `service_role`);
   * pestaña *Secrets* (opcional): `HC_SUPABASE_URL`, URL de ping de un check propio de Healthchecks.io (periodo 3 días
     con gracia de al menos 1 día). Si falta, está vacío o no tiene la forma `https://hc-ping.com/...` (se limpian antes espacios, saltos de línea y comillas envolventes), el workflow solo emite un `::warning::` (sin el valor) y sigue sin avisar.
 
@@ -403,14 +411,14 @@ publicable de Supabase (arriba) y, si algún día se usa el disparador externo, 
   «Supabase responde (HTTP 200|401|403)». Prueba negativa: pon una URL inventada en `SUPABASE_URL`, relanza y debe
   fallar con `HTTP 000`. Localmente: `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: $KEY" "$URL/rest/v1/profiles?select=user_id&limit=1"`.
 * `ci.yml` (en cada PR y en cada push a `main`; también a mano): sintaxis de Python, `ruff --select F`, `pytest` (sanity-check, scrape de iShares, FRED,
-  noticias y los bloques `run:` de los workflows), `actionlint` si está disponible y comprobación de que no hay ficheros
+  noticias y los bloques `run:` de los workflows; en tres procesos a la vez, cada línea del log con el nombre de su grupo), `actionlint` si está disponible y comprobación de que no hay ficheros
   versionados que `.gitignore` excluye (HTML, copias, exports, `.env`, claves...).
 * `dependabot.yml`: PRs mensuales para actualizar las acciones (fijadas por SHA) y las dependencias de Python, con un
   `cooldown` de 7 días para no adoptar versiones recién publicadas. Revísalos antes de aceptarlos.
 
 ## Dependencias
 
-`requirements.in` lista las dependencias directas con rango (`yfinance>=1.7.0,<2`...: un salto de versión mayor no entra solo).
+`requirements.in` lista las dependencias directas con rango (`yfinance>=1.8.0,<2`...: un salto de versión mayor no entra solo).
 `requirements.txt` se **genera** desde él con versiones exactas y hashes de todas las transitivas, y el job `fetch` (el único que
 ejecuta código de terceros, con `FRED_API_KEY` en el entorno) lo instala con `pip install --require-hashes --no-deps`: un archivo
 cuyo hash no coincida no se instala. Para regenerarlo tras cambiar `requirements.in`:

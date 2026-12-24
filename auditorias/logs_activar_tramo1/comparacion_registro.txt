@@ -1,0 +1,6 @@
+filas main/rama: 358 358 | orden de símbolos igual: True
+raíz igual salvo symbols: True
+filas que cambian: 99 | campos distintos: {('status',)} | cambios: Counter({('dormant', 'active'): 99})
+ROG.SW: dormant
+Counter({('yahoo', 'active'): 339, ('crypto', 'active'): 18, ('yahoo', 'dormant'): 1})
+sha256 main: 49bb95d33a7be289d3fec7b580599368665689a81f090ea88e714ad15f774cc3

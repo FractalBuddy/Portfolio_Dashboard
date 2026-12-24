@@ -8,6 +8,7 @@ from datetime import date, timedelta
 
 import pytest
 
+import feed_v2 as f2
 import feed_v2_common as c
 import sanity_check_v2 as sc
 from v2_world import NOW, REG, gen, mk
@@ -64,7 +65,17 @@ def save(base, rel, doc, repack=True):
     with open(p, "w", encoding="utf-8") as f:
         f.write(c.dumps(doc))
     if repack:
+        if rel in ("index.json", "health.json"):
+            resplit(base, rel[:-5], doc)
         pack(base)
+
+
+def resplit(base, name, doc):
+    """Rehace la raíz y los trozos de index/health a partir del documento entero (quien manipula uno puede manipular el otro)."""
+    import types
+    out = types.SimpleNamespace(emit=lambda rel, obj: c.write_json(path(base, rel), obj) if rel != name + ".json" else None)
+    out._digest = lambda rel: {"bytes": os.path.getsize(path(base, rel)), "sha256": hashlib.sha256(open(path(base, rel), "rb").read()).hexdigest()}
+    f2.Run.emit_split(out, name, doc)
 
 
 def pack(base):
@@ -77,7 +88,7 @@ def pack(base):
     for root, _d, names in os.walk(base):
         for n in names:
             rel = os.path.relpath(os.path.join(root, n), base).replace(os.sep, "/")
-            if rel == "manifest.json" or rel == c.MANIFEST_ROOT or (rel.startswith("s/") and rel.endswith("/manifest.json")):
+            if rel == "manifest.json" or rel == c.MANIFEST_ROOT or rel == c.CRYPTO_HIST_SHARD or (rel.startswith("s/") and rel.endswith("/manifest.json")):
                 continue
             files[rel] = digest(rel)
             total += files[rel]["bytes"]
@@ -88,14 +99,19 @@ def pack(base):
         f.write(c.dumps(m))
     if os.path.isfile(path(base, c.MANIFEST_ROOT)):
         root = load(base, c.MANIFEST_ROOT)
-        by_sym, glob = {}, {}
+        by_sym, glob, hist = {}, {}, {}
         for rel, v in files.items():
-            (by_sym.setdefault(rel.split("/")[1], {}) if rel.startswith("s/") else glob)[rel] = v
+            (by_sym.setdefault(rel.split("/")[1], {}) if rel.startswith("s/") else hist if rel.startswith("crypto/h/") else glob)[rel] = v
         for sym, fs in by_sym.items():
             with open(path(base, "s/%s/manifest.json" % sym), "w", encoding="utf-8") as f:
                 f.write(c.dumps({"schema": 2, "manifest_format": 2, "s": sym, "files": fs}))
         root.update(generated_at=m["generated_at"], total_bytes=total, files=glob,
                     symbols={s: digest("s/%s/manifest.json" % s) for s in sorted(by_sym)})
+        root.pop("groups", None)
+        if hist:                                                             # IMPL2: grupo del historial cripto
+            with open(path(base, c.CRYPTO_HIST_SHARD), "w", encoding="utf-8") as f:
+                f.write(c.dumps({"schema": 2, "manifest_format": 2, "group": c.CRYPTO_HIST_GROUP, "files": hist}))
+            root["groups"] = {c.CRYPTO_HIST_GROUP: digest(c.CRYPTO_HIST_SHARD)}
         with open(path(base, c.MANIFEST_ROOT), "w", encoding="utf-8") as f:
             f.write(c.dumps(root))
 

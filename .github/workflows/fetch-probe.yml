@@ -1,0 +1,61 @@
+name: Fetch probe (sonda del fetch AUD5; no publica)
+
+# DIAGNÓSTICO MANUAL de auditorias/AUD5_FETCH.md (sección F): peticiones HTTP reales por llamada de yfinance (caché de zona horaria vacía
+# frente a llena, info, tabla de valoración), columnas y eventos gratis de history(auto_adjust=False), claves de history_metadata y de info,
+# línea local frente a ADR, escala de capitalización en peniques e intradía 2d. Ver scripts/probe_fetch.py.
+# Solo workflow_dispatch (nunca se programa). NO PUBLICA NADA: sin despliegue, sin commits, sin artefactos, sin Supabase, SIN SECRETOS.
+# OJO: GitHub solo ofrece "Run workflow" para un workflow_dispatch cuyo fichero ya existe en la rama por defecto; hasta que se fusione,
+# no se puede lanzar (después, se puede elegir la rama al lanzarlo).
+# Salida: solo el log del paso (datos públicos de mercado de una lista blanca). <= 140 peticiones HTTP, >= 1,5 s entre llamadas; ante un
+# 429 para limpio, sin reintentos.
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: 'Símbolos separados por comas (máx. 16). Vacío = lista por defecto de scripts/probe_fetch.py (15 símbolos).'
+        type: string
+        default: ''
+      frankfurter:
+        description: 'Probar también Frankfurter (tipos de referencia del BCE): 1 petición.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fetch-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          cache: pip
+
+      - name: Install dependencies (hash-pinned)
+        run: pip install --require-hashes --no-deps -r requirements.txt
+
+      # Los inputs llegan por variables de entorno (nunca interpolados en el script) y el script los valida.
+      - name: Run fetch probe
+        env:
+          SYMBOLS: ${{ inputs.symbols }}
+          FRANKFURTER: ${{ inputs.frankfurter }}
+        run: |
+          if [ "$FRANKFURTER" = "true" ]; then
+            python scripts/probe_fetch.py --symbols "$SYMBOLS" --frankfurter
+          else
+            python scripts/probe_fetch.py --symbols "$SYMBOLS"
+          fi

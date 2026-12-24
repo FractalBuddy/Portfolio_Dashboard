@@ -80,7 +80,10 @@ def test_ningun_run_interpola_expresiones_y_las_acciones_van_fijadas_por_sha():
 def test_keepalive_permisos_a_nivel_de_job():
     wf = load("keepalive.yml")
     assert wf["permissions"] == {}
-    assert wf["jobs"]["keepalive"]["permissions"] == {"contents": "write", "actions": "write"}
+    # REQUISITO CAMBIADO (AT-10): la reactivación va en su propio job; cada uno lleva solo el permiso que usa.
+    assert set(wf["jobs"]) == {"keepalive", "reactivar"}
+    assert wf["jobs"]["keepalive"]["permissions"] == {"contents": "write"}
+    assert wf["jobs"]["reactivar"]["permissions"] == {"actions": "write"}
     run = step(wf, "keepalive", "Commit de actividad si hace >30 días del último")
     assert run["env"]["BRANCH"] == "${{ github.event.repository.default_branch }}"
     assert 'git push origin "HEAD:refs/heads/${BRANCH}"' in run["run"]
@@ -307,6 +310,62 @@ def test_heartbeat_sin_url_avisa(sandbox):
     assert r.returncode == 0 and "::warning::HC_UPDATE_URL" in r.stdout and calls(sandbox) == []
 
 
+# ---- CI en paralelo: tres procesos de pytest, sin perder ningún fichero ni ningún fallo
+def _ci_pytest(sb, rojo="", script=None):
+    """Ejecuta el paso de tests de ci.yml con un `python` falso que anota sus argumentos y falla en el grupo `rojo`. Devuelve (proceso, llamadas)."""
+    _exe(sb.bin / "python", '''echo "$*" >> "$CALLS_LOG"
+echo "salida de $*"
+if [ -n "$ROJO" ]; then case "$*" in *"/pytest-$ROJO "*) exit 1;; esac; fi
+''')
+    run = script or step(load("ci.yml"), "checks", CI_STEP)["run"]
+    r = bash(sb, run, env={"RUNNER_TEMP": str(sb.tmp), "ROJO": rojo, "PRIVATE_DENYLIST": "x"})
+    return r, [c.split() for c in calls(sb)]
+
+
+CI_STEP = "Tests (sanity-check del feed, scrape de iShares, FRED, noticias)"
+
+
+def _ficheros_ejecutados(llamadas):
+    """Ficheros de test que corre cada llamada: los nombrados, o todos los de tests/ menos los --ignore."""
+    todos = sorted("tests/" + f.name for f in (ROOT / "tests").glob("test_*.py"))
+    out = []
+    for args in llamadas:
+        fuera = {a.split("=", 1)[1] for a in args if a.startswith("--ignore=")}
+        out += [f for f in todos if f not in fuera] if "tests" in args else [a for a in args if a.startswith("tests/")]
+    return todos, sorted(out)
+
+
+def test_ci_en_paralelo_corre_cada_fichero_exactamente_una_vez(sandbox):
+    r, llamadas = _ci_pytest(sandbox)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len(llamadas) == 3 and all(a[:4] == ["-m", "pytest", "-q", "-rs"] for a in llamadas)
+    todos, corridos = _ficheros_ejecutados(llamadas)
+    assert corridos == todos                                                   # ni falta ninguno, ni se repite, ni sobra un nombre que ya no exista
+    assert len({a for args in llamadas for a in args if a.startswith("--basetemp=")}) == 3
+    assert {ln.split("]")[0] + "]" for ln in r.stdout.splitlines()} == {"[a]", "[b]", "[resto]"}
+    assert not any(a in ("-k", "-m") or a.startswith(("--deselect", "-x", "--maxfail")) for args in llamadas for a in args[2:])
+
+
+@pytest.mark.parametrize("grupo", ["a", "b", "resto"])
+def test_ci_en_paralelo_un_solo_grupo_en_rojo_hace_fallar_el_paso(sandbox, grupo):
+    r, llamadas = _ci_pytest(sandbox, rojo=grupo)
+    assert r.returncode == 1 and len(llamadas) == 3                            # y los otros dos grupos han corrido igualmente
+
+
+@pytest.mark.parametrize("viejo,nuevo,rojo", [
+    (" tests/test_feed_v2.py", " tests/test_feed_v2.py tests/test_ya_no_existe.py", ""),       # un nombre muerto en la lista
+    ('for f in $a $b; do', 'for f in $a $b tests/test_personal_v2.py; do', ""),               # un fichero que nadie corre
+    ("set -o pipefail", "true", "b"),                                                          # sin pipefail manda el código de `sed`: rojo tapado
+    ('wait "$pr" || rc=1', 'wait "$pr" || true', "resto"),                                     # un grupo cuyo resultado no se mira
+])
+def test_control_negativo_ci_en_paralelo_detecta_ficheros_perdidos_y_fallos_tapados(sandbox, viejo, nuevo, rojo):
+    script = step(load("ci.yml"), "checks", CI_STEP)["run"]
+    assert viejo in script
+    r, llamadas = _ci_pytest(sandbox, rojo=rojo, script=script.replace(viejo, nuevo, 1))
+    todos, corridos = _ficheros_ejecutados(llamadas)
+    assert corridos != todos or (rojo and r.returncode == 0)
+
+
 # ---- keepalive
 def _git(*a, cwd, env=None):
     e = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null", **(env or {}))
@@ -364,6 +423,82 @@ def test_keepalive_con_head_desacoplado_y_sin_rama_falla_claro(sandbox):
     _git("checkout", "-q", "--detach", cwd=work)
     r = bash(sandbox, _keepalive_script(), env={"BRANCH": ""}, cwd=work)
     assert r.returncode != 0 and "no se pudo determinar la rama" in r.stdout
+
+
+# ---- AT-10: reactivar TODOS los workflows desactivados por inactividad, no solo el de v1
+def _reactivar(sb, workflows, script=None, rota=()):
+    """Ejecuta el paso real con un `gh` falso que aplica la expresión --jq de verdad (con jq) a una respuesta como la de la API. `rota`: ids cuyo PUT falla;
+    workflows=None: falla el listado."""
+    datos = sb.tmp / "workflows.json"
+    datos.write_text(json.dumps({"total_count": len(workflows or []), "workflows": workflows or []}))
+    _exe(sb.bin / "gh", '''if [ "$2" = "-X" ]; then
+  echo "PUT $4" >> "$CALLS_LOG"
+  for id in $ROTA; do case "$4" in */"$id"/enable) exit 1;; esac; done
+  exit 0
+fi
+echo "GET $*" >> "$CALLS_LOG"
+if [ "$LISTA" = "falla" ]; then echo "HTTP 403" >&2; exit 1; fi
+while [ "$1" != "--jq" ]; do shift; done
+jq -r "$2" "$DATOS"
+''')
+    job = load("keepalive.yml")["jobs"]["reactivar"]
+    r = bash(sb, script or job["steps"][0]["run"], env={"DATOS": str(datos), "ROTA": " ".join(map(str, rota)), "LISTA": "falla" if workflows is None else "ok"})
+    return r, [c for c in calls(sb) if c.startswith("PUT")]
+
+
+def _wf_api(estados):
+    return [{"id": 100 + i, "name": n, "path": ".github/workflows/" + n, "state": e} for i, (n, e) in enumerate(estados)]
+
+
+def _put(i):
+    return "PUT repos/usuario/repo/actions/workflows/%d/enable" % i
+
+
+def test_reactivar_cubre_todos_los_programados_y_respeta_lo_apagado_a_mano(sandbox):
+    programados = sorted(f.name for f in WF.glob("*.yml") if "schedule" in (load(f.name).get("on") or load(f.name).get(True)))
+    assert {"update-data.yml", "publish-feed-v2.yml", "personal-full.yml", "personal-nav.yml", "supabase-keepalive.yml"} <= set(programados)
+    n = len(programados)
+    r, puts = _reactivar(sandbox, _wf_api([(p, "disabled_inactivity") for p in programados] + [("a-mano.yml", "disabled_manually"), ("activo.yml", "active")]))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert puts == [_put(100 + i) for i in range(n)]                          # ni el apagado a mano (100+n) ni el activo (100+n+1)
+    assert all("reactivado .github/workflows/%s " % p in r.stdout for p in programados)
+    assert "--paginate" in calls(sandbox)[0]
+
+
+def test_reactivar_sin_nada_que_hacer_no_toca_nada(sandbox):
+    r, puts = _reactivar(sandbox, _wf_api([("update-data.yml", "active"), ("x.yml", "disabled_manually")]))
+    assert r.returncode == 0 and puts == [] and "Ningún workflow desactivado" in r.stdout
+
+
+def test_reactivar_un_fallo_no_impide_los_demas_y_el_job_sale_en_rojo(sandbox):
+    r, puts = _reactivar(sandbox, _wf_api([("a.yml", "disabled_inactivity"), ("b.yml", "disabled_inactivity")]), rota=(100,))
+    assert puts == [_put(100), _put(101)]
+    assert r.returncode == 1 and "::error::no se pudo reactivar .github/workflows/a.yml" in r.stdout and "reactivado .github/workflows/b.yml" in r.stdout
+
+
+def test_reactivar_si_no_puede_leer_la_lista_falla_y_no_lo_da_por_bueno(sandbox):
+    r, puts = _reactivar(sandbox, None)
+    assert r.returncode == 1 and puts == [] and "no se pudo leer la lista" in r.stdout and "Ningún workflow" not in r.stdout
+
+
+def test_reactivar_no_depende_del_commit_ni_descarga_el_repo():
+    job = load("keepalive.yml")["jobs"]["reactivar"]
+    assert "needs" not in job and "if" not in job and job["timeout-minutes"] <= 5
+    assert len(job["steps"]) == 1 and "uses" not in job["steps"][0]
+    assert job["steps"][0]["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert "gh api" not in json.dumps(load("keepalive.yml")["jobs"]["keepalive"])
+
+
+@pytest.mark.parametrize("viejo,nuevo", [
+    (' | select(.state == "disabled_inactivity")', ""),                                        # activaría lo apagado a mano
+    ('.state == "disabled_inactivity"', '.path == ".github/workflows/update-data.yml"'),        # el comportamiento de antes: solo v1
+])
+def test_control_negativo_reactivar_de_mas_o_de_menos_se_detecta(sandbox, viejo, nuevo):
+    script = load("keepalive.yml")["jobs"]["reactivar"]["steps"][0]["run"]
+    assert viejo in script
+    _r, puts = _reactivar(sandbox, _wf_api([("update-data.yml", "disabled_inactivity"), ("publish-feed-v2.yml", "disabled_inactivity"), ("m.yml", "disabled_manually")]),
+                          script=script.replace(viejo, nuevo))
+    assert puts != [_put(100), _put(101)]
 
 
 # ---- BE-06: descarga del feed anterior sin desactivar en silencio las reglas de regresión
@@ -513,7 +648,7 @@ def test_supabase_keepalive_estructura():
     assert wf["concurrency"]["cancel-in-progress"] is False
     assert wf["jobs"]["ping"]["timeout-minutes"] <= 5
     env = step(wf, "ping", SB_STEP)["env"]
-    assert env == {"SB_URL": "${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}", "SB_KEY": "${{ secrets.SUPABASE_PUBLISHABLE_KEY || vars.SUPABASE_PUBLISHABLE_KEY }}",
+    assert env == {"SB_URL": "${{ secrets.SUPABASE_URL }}", "SB_KEY": "${{ secrets.SUPABASE_PUBLISHABLE_KEY }}",          # R-05: solo secretos
                    "HC": "${{ secrets.HC_SUPABASE_URL }}"}
 
 
@@ -648,7 +783,9 @@ def test_v2_estructura_permisos_minimos_y_dependencias():
     wf = load(V2)
     jobs = wf["jobs"]
     # REQUISITO CAMBIADO (AU01-F1, pieza 1): nuevo job `gate` (puerta de frescura, sin permisos) antes de fetch, y el heartbeat también depende de él.
-    assert set(jobs) == {"gate", "fetch", "publish", "verify", "heartbeat"}  # `personal` vive en personal-nav.yml
+    # REQUISITO CAMBIADO (ESCALA_V2, bloque 1): nuevo job `cache-site` (guarda el sitio desplegado en la caché de Actions; sin permisos, tras publish).
+    assert set(jobs) == {"gate", "fetch", "publish", "verify", "heartbeat", "cache-site"}  # `personal` vive en personal-nav.yml
+    assert jobs["cache-site"]["permissions"] == {} and jobs["cache-site"]["needs"] == "publish"
     assert wf["permissions"] == {}                                                       # nada por defecto
     assert jobs["gate"]["permissions"] == {} and "needs" not in jobs["gate"]
     assert jobs["fetch"]["permissions"] == {"contents": "read"} and jobs["fetch"]["needs"] == "gate"
@@ -846,7 +983,7 @@ PN_WATCH, PN_BUILD, PN_PUBLISH = ("Read personal watch list (token, stdlib only)
                                   "Publish personal NAV (token, stdlib only)")
 PF_BUILD, PF_PUBLISH = "Build personal payloads (third-party code, NO token)", "Publish personal payloads (token, stdlib only)"
 PN_FB_BUILD, PN_FB_PUBLISH = "Fallback - build full personal payloads (third-party code, NO token)", "Fallback - publish full personal payloads (token, stdlib only)"
-PN_ENV = {"SUPABASE_URL": "${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}", "SUPABASE_PUBLISHABLE_KEY": "${{ secrets.SUPABASE_PUBLISHABLE_KEY || vars.SUPABASE_PUBLISHABLE_KEY }}",
+PN_ENV = {"SUPABASE_URL": "${{ secrets.SUPABASE_URL }}", "SUPABASE_PUBLISHABLE_KEY": "${{ secrets.SUPABASE_PUBLISHABLE_KEY }}",          # R-05: solo secretos
           "PERSONAL_FEED_TOKEN": "${{ secrets.PERSONAL_FEED_TOKEN }}"}
 PERSONAL = ((PN, "personal-nav"), (PF, "personal-full"))
 
@@ -928,7 +1065,7 @@ def test_personal_nav_el_token_solo_en_los_pasos_de_biblioteca_estandar():
         if s["name"] not in (PN_WATCH, PN_PUBLISH, PN_FB_PUBLISH, "Heartbeat (optional)"):
             assert "PERSONAL_FEED_TOKEN" not in json.dumps(s) and "SUPABASE" not in json.dumps(s), s["name"]
     text = (WF / PN).read_text(encoding="utf-8")
-    assert text.count("secrets.PERSONAL_FEED_TOKEN") == 3 and text.count("vars.SUPABASE_PUBLISHABLE_KEY") == 3
+    assert text.count("secrets.PERSONAL_FEED_TOKEN") == 3 and text.count("secrets.SUPABASE_PUBLISHABLE_KEY") == 3 and "vars.SUPABASE" not in text
     assert "service_role" not in text and "sb_secret" not in text
 
 

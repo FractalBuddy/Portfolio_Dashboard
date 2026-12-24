@@ -1,0 +1,24 @@
+FAILED tests/test_activar_tramo1.py::test_el_registro_real_activa_las_99_mantiene_rog_sw_dormant_y_no_cambia_nada_mas
+FAILED tests/test_activar_tramo1.py::test_las_99_activas_conservan_tier_divisa_unidad_y_anotacion_y_solo_rog_sw_sigue_dormant
+FAILED tests/test_activar_tramo1.py::test_exactamente_99_filas_cambian_de_estado_frente_a_main_y_solo_el_estado
+FAILED tests/test_activar_tramo1.py::test_la_sonda_por_defecto_ya_solo_veria_rog_sw
+FAILED tests/test_activar_tramo1.py::test_control_negativo_rog_sw_se_activa
+FAILED tests/test_activar_tramo1.py::test_control_negativo_una_de_las_99_sin_activar
+FAILED tests/test_activar_tramo1.py::test_control_negativo_una_fila_de_mas_o_un_campo_cambiado
+FAILED tests/test_activar_tramo1.py::test_control_la_huella_es_la_del_registro_de_main_y_no_la_de_la_rama
+FAILED tests/test_activar_tramo1.py::test_limites_registro_cupo_y_alta_en_dos_runs_sin_pasar_del_presupuesto
+FAILED tests/test_activar_tramo1.py::test_el_run_1_publica_80_de_las_99_el_run_2_las_19_restantes_y_el_indice_lo_refleja
+FAILED tests/test_activar_tramo1.py::test_validador_acepta_el_sitio_con_el_registro_activado_antes_del_alta_y_tras_el_run_1_y_el_run_2
+FAILED tests/test_activar_tramo1.py::test_los_simbolos_anteriores_publican_exactamente_lo_mismo_antes_y_despues_en_los_3_runs
+12 failed, 2 passed in 37.42s
+
+== M1 ROG.SW activa
+11 failed, 7 passed, 6 deselected in 3.64s
+== M2 PNC sin activar
+12 failed, 6 passed, 6 deselected in 3.60s
+== M3 GOOGL dormant
+10 failed, 8 passed, 6 deselected in 2.93s
+== M4 ANET hot
+7 failed, 11 passed, 6 deselected in 1.53s
+== M5 nombre KKR
+3 failed, 15 passed, 6 deselected in 1.40s

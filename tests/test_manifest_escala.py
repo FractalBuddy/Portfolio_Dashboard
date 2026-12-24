@@ -76,7 +76,12 @@ def test_el_generador_escribe_raiz_y_un_trozo_por_simbolo_con_ficheros(site):
     root = jl(site, c.MANIFEST_ROOT)
     assert root["manifest_format"] == 2 and root["schema"] == c.SCHEMA
     assert sorted(root["symbols"]) == sorted(yahoo)
-    assert set(root["files"]) == {rel for rel in DATA_FILES(site) if c.classify_path(rel)[1] is None}
+    # REQUISITO CAMBIADO (IMPL2): el historial cripto (crypto/h/<id>.json) no va en `files` de la raíz sino en su grupo (`groups` -> crypto/h-manifest.json).
+    hist = {rel for rel in DATA_FILES(site) if c.classify_path(rel)[0] == "crypto_hist"}
+    assert hist and set(root["files"]) == {rel for rel in DATA_FILES(site) if c.classify_path(rel)[1] is None} - hist
+    assert root["groups"] == {c.CRYPTO_HIST_GROUP: entry(site, c.CRYPTO_HIST_SHARD)}
+    assert jl(site, c.CRYPTO_HIST_SHARD) == {"schema": c.SCHEMA, "manifest_format": 2, "group": c.CRYPTO_HIST_GROUP,
+                                             "files": {rel: entry(site, rel) for rel in sorted(hist)}}
     for sym in yahoo:
         shard = jl(site, c.shard_path(sym))
         assert shard == {"schema": c.SCHEMA, "manifest_format": 2, "s": sym,
