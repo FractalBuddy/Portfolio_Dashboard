@@ -301,3 +301,30 @@ def test_info_solo_se_pide_para_las_acciones_de_v1_y_nunca_en_v2():
     assert src.count("attach_profiles(") == 2 and "stocks = attach_profiles(stocks, prev)" in src   # definición + única llamada
     for sym, *_ in fm.STOCKS:
         assert not (sym.startswith("^") or sym.endswith("=X") or sym.endswith("=F")), sym
+
+
+# ---- los tests no dependen de lo que lleve abierto el proceso de pytest (el presupuesto del módulo cuenta desde su importación)
+def _pytest_envejecido(tmp_path, extra=""):
+    """Corre un test que necesita presupuesto en un pytest aparte cuyo módulo «se importó hace una hora»."""
+    tests = os.path.dirname(os.path.abspath(__file__))
+    (tmp_path / "envejece.py").write_text("import fetch_market_data as fm\nfm._DEADLINE -= 3600\nfm._HARD_DEADLINE -= 3600\n" + extra)
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(tmp_path), os.path.join(tests, "..", "scripts")]))
+    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "envejece", "-p", "no:cacheprovider", "--basetemp=%s" % (tmp_path / "bt"),
+                           os.path.join(tests, "test_fetch_fase1.py") + "::test_ax08_solo_se_guarda_la_serie_max_no_vacia"], env=env, capture_output=True, text=True, timeout=300)
+
+
+def test_un_proceso_de_pytest_largo_no_agota_el_presupuesto_de_los_tests(tmp_path):
+    r = _pytest_envejecido(tmp_path)
+    assert r.returncode == 0, r.stdout[-2000:]
+
+
+def test_control_negativo_sin_renovar_el_presupuesto_ese_test_falla(tmp_path):
+    # anula solo la renovación de conftest: los presupuestos se quedan como estaban al importar
+    r = _pytest_envejecido(tmp_path, """import pytest
+_set = pytest.MonkeyPatch.setattr
+def _sin_renovar(self, target, name, *a, **k):
+    if name not in ("_DEADLINE", "_HARD_DEADLINE"):
+        _set(self, target, name, *a, **k)
+pytest.MonkeyPatch.setattr = _sin_renovar
+""")
+    assert r.returncode == 1 and "1 failed" in r.stdout

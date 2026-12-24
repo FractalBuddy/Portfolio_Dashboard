@@ -12,7 +12,8 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Margen, no objetivo: con 10 min un run de 8 min 50 s (23-12-2026) casi no cabía. 20 es el tope general de los jobs del repo (tests/test_extra_D.py, D45).
+    timeout-minutes: 20
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,7 +49,27 @@ jobs:
           if [ -z "${PRIVATE_DENYLIST:-}" ]; then
             echo "::warning::PRIVATE_DENYLIST no disponible: la comprobación de la lista privada del dueño NO SE HA EJECUTADO en este run"
           fi
-          python -m pytest -q -rs
+          # Tres procesos a la vez (los runners de repos públicos tienen 4 CPU), sin dependencias nuevas. Los dos primeros llevan los ficheros más lentos;
+          # el tercero, TODO lo demás (`tests` menos esos): un fichero nuevo entra solo y ninguno se queda fuera. Si un nombre de la lista deja de existir,
+          # pytest falla. Cada línea sale con el nombre de su grupo y en directo (si el job se corta por tiempo, se ve hasta dónde llegó).
+          # Con un solo grupo en rojo, el paso falla, pero solo después de que acaben los tres.
+          set -o pipefail
+          a="tests/test_nivel_hot_F1.py tests/test_feed_v2.py tests/test_top50_F6.py tests/test_sanity_check_v2.py"
+          b="tests/test_activar_tramo1.py tests/test_activar_F6.py tests/test_warm_escalonado.py tests/test_impl2_crypto_history.py tests/test_fetch_fase1.py"
+          resto="tests"
+          for f in $a $b; do resto="$resto --ignore=$f"; done
+          grupo() {
+            local n=$1; shift
+            python -m pytest -q -rs --durations=5 -p no:cacheprovider --basetemp="$RUNNER_TEMP/pytest-$n" "$@" 2>&1 | sed -u "s/^/[$n] /"
+          }
+          grupo a $a & pa=$!
+          grupo b $b & pb=$!
+          grupo resto $resto & pr=$!
+          rc=0
+          wait "$pa" || rc=1
+          wait "$pb" || rc=1
+          wait "$pr" || rc=1
+          exit "$rc"
 
       # actionlint no viene garantizado en el runner: si no está, se avisa y se sigue (no se descarga nada de terceros).
       - name: actionlint (si está disponible)
