@@ -410,7 +410,7 @@ publicable de Supabase (arriba) y, si algún día se usa el disparador externo, 
   «Supabase responde (HTTP 200|401|403)». Prueba negativa: pon una URL inventada en `SUPABASE_URL`, relanza y debe
   fallar con `HTTP 000`. Localmente: `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: $KEY" "$URL/rest/v1/profiles?select=user_id&limit=1"`.
 * `ci.yml` (en cada PR y en cada push a `main`; también a mano): sintaxis de Python, `ruff --select F`, `pytest` (sanity-check, scrape de iShares, FRED,
-  noticias y los bloques `run:` de los workflows), `actionlint` si está disponible y comprobación de que no hay ficheros
+  noticias y los bloques `run:` de los workflows; en tres procesos a la vez, cada línea del log con el nombre de su grupo), `actionlint` si está disponible y comprobación de que no hay ficheros
   versionados que `.gitignore` excluye (HTML, copias, exports, `.env`, claves...).
 * `dependabot.yml`: PRs mensuales para actualizar las acciones (fijadas por SHA) y las dependencias de Python, con un
   `cooldown` de 7 días para no adoptar versiones recién publicadas. Revísalos antes de aceptarlos.
