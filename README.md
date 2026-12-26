@@ -143,7 +143,9 @@ Además, en cada run: 1 llamada a CoinGecko (250 monedas), ~5 a FRED (con clave)
    y `bajados` pequeño durante unos días, pon **`FEED_USE_CACHE = true`**: cada fichero de la caché se acepta solo si su longitud y su sha256 coinciden con el manifiesto, el resto se baja de Pages, y ante
    cualquier fallo se repite la descarga entera desde Pages (`respaldo=si` y un `::warning::`). **`FEED_USE_CACHE = false`** lo apaga del todo (ni restaura ni guarda). Nada de lo publicado depende de ella.
 
-Un split legítimo (o retirar símbolos a propósito) hace saltar las reglas de continuidad del validador (es justo lo que protege del ×100): lanza el workflow una vez con **allow_regression**.
+**Splits.** Un split o contrasplit que Yahoo anuncia y que cuadra con las series se publica solo (v1 y v2; `scripts/splits.py`). Un salto de nivel sin explicación, o un split que la serie todavía no refleja, deja
+**solo ese símbolo** en lo último publicado (`stale`), con aviso a Healthchecks, hasta que se confirme en un run posterior. Si has comprobado que el dato nuevo es bueno, lanza el workflow una vez con **allow_regression**: suelta
+**todos** los retenidos. Con más símbolos a la vez que el tope de AT-04 (3 %, mínimo 2) no se publica nada, como con el ×100. Retirar símbolos a propósito sigue necesitando **allow_regression**.
 
 ### Datos propios del dueño (Supabase, fuera del repo)
 
@@ -248,7 +250,7 @@ artefactos) y no cambia lo que ve ningún usuario.
   pendientes conservan sus datos anteriores) y no penaliza a nadie.
 * **Pages**: límite blando de ancho de banda (orden de 100 GB/mes, a contrastar con la documentación vigente) y de tamaño del sitio (1 GB; aquí ~37 MB). Cada run de `fetch` descarga el sitio anterior completo: ~60 MB al día por la red (comprimido), unos 2 GB al mes.
 * **Rutas con `^` y `=`** (`s/^GSPC/...`, `s/EURUSD=X/...`): son válidas y los clientes las codifican, pero no se han comprobado contra Pages real; si alguna fallara, es un cambio de nombre de ruta.
-* **Años cerrados inmutables**: un split o un ajuste los cambia (se detecta y se baja la serie entera), pero el validador lo trata como regresión y hay que desbloquearlo con `allow_regression`.
+* **Años cerrados inmutables**: un split o un ajuste los cambia (se detecta y se baja la serie entera). Si un split confirmado lo explica, se publica; si no, ese símbolo se queda retenido en lo publicado.
 * Python 3.14 solo en CI; los tests locales corren en la versión que haya.
 
 ### Purga del historial (BE-09)
