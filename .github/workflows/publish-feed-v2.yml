@@ -186,6 +186,7 @@ jobs:
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           FEED_V2_FORCE_ALL: ${{ inputs.force_all }}
+          SANITY_ALLOW_REGRESSION: ${{ inputs.allow_regression }}   # sin ella, el script retiene los saltos sin explicar
           YF_CACHE_DIR: ${{ runner.temp }}/yf-cache
         run: python scripts/feed_v2.py --registry registry.json --out site/v2 --prev prev_site/v2
 

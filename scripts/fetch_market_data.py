@@ -38,6 +38,9 @@ import yfinance as yf
 from yfinance import exceptions as yf_exceptions
 import feedparser
 
+import sanity_check                  # solo biblioteca estándar: las MISMAS reglas de continuidad que el job publish
+import splits
+
 # Red de seguridad para cualquier librería que abra sockets sin timeout propio (yfinance...). Las noticias ya no
 # dependen de esto: se descargan con requests (timeout + tope de tiempo total) y se pasan a feedparser como bytes.
 socket.setdefaulttimeout(25)
@@ -476,6 +479,7 @@ def fetch_symbol(symbol):
     """Returns price / 1-day change / 7-day change / volume ratio for a yfinance symbol."""
     try:
         hist = yf_history(symbol, period="8d", interval="1d")
+        _SPLITS[symbol] = splits.from_history(hist)
         currency = hist.attrs.get("currency")  # antes del dropna: así no depende de que pandas propague attrs
         hist = hist.dropna(subset=["Close"])  # a NaN last close would become null in the feed and break the charts
         if hist.empty or len(hist) < 2:
@@ -603,6 +607,7 @@ def fetch_full_history(symbol, period="max"):
         hist = hist.dropna(subset=["Close"])
         if hist.empty:
             return []
+        _SPLITS[symbol] = splits.from_history(hist)
         if period == "max":
             _FULL_SERIES[symbol] = hist.copy()     # AX-08 (parcial): compute_fund_analytics la reutiliza en vez de pedirla otra vez
         points = [
@@ -626,6 +631,8 @@ def fetch_full_history(symbol, period="max"):
 # idéntica demostrable). Hoy solo la lee compute_fund_analytics: pedía otra vez la misma serie (mismos argumentos) de los 4 ETF de `funds`
 # que attach_histories ya había descargado. Solo se guarda una serie no vacía; si no está, se pide como siempre.
 _FULL_SERIES = {}
+
+_SPLITS = {}        # símbolo -> [[fecha, ratio]] de su última descarga diaria (lo lee hold_jumps)
 
 _INTRADAY_TZ = {}   # símbolo -> zona horaria IANA de las barras de su último fetch_intraday_history (la lee attach_histories)
 _TZ_NAME_RE = re.compile(r"^(?:UTC|[A-Za-z_]+(?:/[A-Za-z0-9_+\-]+){1,2})$")
@@ -2706,6 +2713,36 @@ def sanitize_for_json(obj):
     return obj
 
 
+def hold_jumps(data, prev, allow_regression=False):
+    """Compara cada símbolo con su fila publicada (la MISMA regla que el job publish: sanity_check.row_continuity). Un salto que explica un split de
+    Yahoo se publica; uno sin explicación, o un split que la serie aún no refleja, deja SOLO ese símbolo en su fila publicada, marcada `stale`, y así en
+    cada run hasta que se confirme o el dueño lance con allow_regression. Por encima del tope (splits.limit) no se toca nada y el validador bloquea.
+    Devuelve lo que se añade a `health` ({} si no hay casos)."""
+    held, applied, n = {}, {}, 0
+    for key in sanity_check.HISTORY_LISTS:
+        prev_by = _prev_by(prev.get(key), "symbol")
+        for i, row in enumerate(data[key]):
+            n += 1
+            sym, old = row["symbol"], prev_by.get(row["symbol"])
+            if not old:
+                continue
+            why, used = sanity_check.row_continuity(row, old, [list(s) for s in _SPLITS.get(sym, [])])
+            if why and not allow_regression:
+                held[sym] = (key, i, old)
+                print(f"  ! {sym}: salto de nivel sin explicación ({why}): se retiene lo publicado; splits de Yahoo: {_SPLITS.get(sym, [])[-3:]}", file=sys.stderr)
+            elif used:
+                applied[sym] = used
+                print(f"  {sym}: split confirmado {used}")
+    if len(held) > splits.limit(n):
+        print(f"  ! {len(held)} símbolos con un salto sin explicación (máx. {splits.limit(n)}): no se retiene ninguno y el validador bloqueará", file=sys.stderr)
+    else:
+        for key, i, old in held.values():
+            row = {k: v for k, v in old.items() if k not in ("intraday", "intraday_tz")}      # el intradía de otro día engañaría en el gráfico 1D
+            row.update(stale=True, stale_since=str(old.get("stale_since") or old.get("as_of") or datetime.now(timezone.utc).date().isoformat())[:10])
+            data[key][i] = row
+    return {**({"held": sorted(held)} if held else {}), **({"splits": applied} if applied else {})}
+
+
 def compute_health(data, today=None):
     """Resumen de fiabilidad del feed, para el log y para el dashboard (`health` en data.json): qué símbolos llevan precio
     antiguo (Yahoo falló hoy y se conserva la fila anterior, o su última barra es vieja), qué históricos se han reutilizado
@@ -2837,7 +2874,9 @@ def _main():
         "staking": staking,
         "fx_usd": fx_usd,
     }
+    jumps = hold_jumps(data, prev, os.environ.get("SANITY_ALLOW_REGRESSION", "").lower() in ("1", "true", "yes", "on"))
     data["health"] = compute_health(data)
+    data["health"].update(jumps)
     data["health"]["fx_stale"] = fx_stale
     data["health"]["budget_exhausted"] = bool(_BUDGET_HIT)     # alguna fase se saltó trabajo por falta de tiempo (BE-12)
     h = data["health"]

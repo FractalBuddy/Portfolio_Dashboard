@@ -677,6 +677,11 @@ no incluye la obtención de cookie y crumb), por clase. Los `health.json` anteri
 `latest.json` o un año del diario, vuelve a lo anterior el símbolo entero, con `stale` en `latest.json`, y figura también en `failed` como `parse`; un `p.json` o un `crypto/h/<id>.json`
 malos se reponen sueltos, y un `i.json` malo se omite. Si se pasa del 3 % de los símbolos de Yahoo del registro (mínimo 2) no se aparta ninguno y el sitio **no se publica**.
 
+**Splits y símbolos retenidos (opcional, aditivo).** `problems.splits` (`{símbolo: [[fecha, ratio]]}`; 4 = split 4:1, 0.1 = contrasplit 1:10) lista los splits que este run ha aplicado: la serie entera
+del símbolo ya viene en la escala nueva. `problems.held` (`{símbolo: motivo}`, máx. 40) y `counts.held` son los símbolos **retenidos** en lo último publicado (con `stale` en `latest.json`) porque lo nuevo
+cambia de nivel sin explicación: `split` (anunciado, pero la serie aún no lo refleja bien), `jump` (precio), `rescaled` (cierres ya publicados) o `closed_years` (años cerrados). No cuentan como `failed` y se
+reintentan en cada run. **Solo aparecen si hay alguno**; un cliente que no los conozca los ignora.
+
 Una cripto del registro que no aparece en el lote de CoinGecko figura en `symbols` como `{"status": "dormant", "reason": "not_listed", ...}`; no bloquea nada.
 Qué se avisa a Healthchecks lo decide el validador, no este fichero: un símbolo suelto sin publicar es solo un aviso en el log; se avisa si quedan sin publicar más del 10 % de los
 símbolos activos del registro o si Yahoo cae a nivel global.

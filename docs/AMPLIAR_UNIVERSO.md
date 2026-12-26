@@ -90,9 +90,9 @@ No bloquea la publicación del resto (código: `feed_v2.Run.run_symbols/carry`; 
 * última barra de hace > 45 días → `delisted`;
 * si fallan más de la mitad a la vez es Yahoo, no los símbolos: no se penaliza a nadie.
 
-**Lo que sí bloquea la publicación entera** (por diseño del validador, contra un rescalado ×100): un salto de precio ≥ ×2 o ≤ ×0,5, un rescalado del histórico o
-años cerrados reescritos en **un** símbolo — que es exactamente lo que provoca un **split**. Hoy se resuelve relanzando el workflow con
-`SANITY_ALLOW_REGRESSION=true` tras comprobar que es un split. Con más acciones habrá más splits al año (ver el informe `FIXES_UNIVERSO_TOP50.md`).
+**Un salto de precio ≥ ×2 o ≤ ×0,5, un rescalado del histórico o años cerrados reescritos** ya no bloquean la publicación entera si son pocos símbolos: un **split** confirmado por Yahoo y
+coherente con las series se publica solo, y lo que no tiene explicación deja retenido solo ese símbolo (ver `auditorias/FIXES_SPLITS_AUTO.md`). Por encima del 3 % de los símbolos
+(mínimo 2) se sigue bloqueando todo.
 
 ## 4. Cómo se mide el coste (y cuánto cuesta hoy)
 

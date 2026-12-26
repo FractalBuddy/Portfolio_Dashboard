@@ -36,6 +36,8 @@ import re
 import statistics
 import sys
 
+import splits                                             # solo biblioteca estándar, del propio repo
+
 class Alert(str):
     """Aviso que merece que el dueño se entere (el feed se publica, pero con datos degradados que alguien debe corregir):
     el workflow lo manda a Healthchecks como /fail con el texto. Es un `str` normal: el resto del código y los tests no lo notan.
@@ -71,8 +73,8 @@ MAX_FUTURE_DAYS = 1
 MIN_BAR_DATE = dt.date(1900, 1, 1)
 MAX_UNORDERED_SYMBOLS = 2        # fechas repetidas/desordenadas: hasta 2 símbolos solo avisan (un tropiezo de Yahoo); más, bloquea
 # Salto de nivel respecto al feed anterior: un cambio de unidad (GBp<->GBP, x100) o un reescalado cae muy fuera de cualquier
-# movimiento real entre dos runs. Un split legítimo (10:1) también lo dispara: es una regla de REGRESIÓN, se desbloquea a mano
-# con allow_regression.
+# movimiento real entre dos runs. Un split (10:1) también lo dispara: solo pasa si row_continuity lo confirma con las series
+# (splits.py). Sin explicación, el generador retiene ese símbolo; lo que llegue aquí es REGRESIÓN y se desbloquea a mano con allow_regression.
 MAX_PRICE_JUMP = 5.0
 # Divisas cotizadas en subunidad (copia a propósito de fetch_market_data.PRICE_UNIT_DIVISORS: este script es solo-stdlib; un test las compara).
 SUBUNIT_CURRENCIES = frozenset({"GBp", "GBX", "ZAc", "ILA"})
@@ -176,6 +178,26 @@ def _jumped(new, old):
     return r > MAX_PRICE_JUMP or r < 1.0 / MAX_PRICE_JUMP
 
 
+def _closes(x):
+    """{fecha: cierre} del histórico de una fila, solo barras utilizables."""
+    return {b["date"]: b["close"] for b in _hist(x) if _bar_date(b) and _num(b.get("close")) and math.isfinite(b["close"]) and b["close"] > 0}
+
+
+def row_continuity(new, old, cands):
+    """Salto de nivel de UN símbolo contra su fila publicada (`cands`: [[fecha, ratio]] candidatos): ("jump" | "split" | None, splits que lo explican). La usan check() y, antes de publicar,
+    el generador (fetch_market_data.hold_jumps): una sola copia de la regla. El split corrige la comparación solo si splits.explain lo confirma."""
+    a, b, used = _closes(old), _closes(new), []
+    if cands:
+        used = splits.explain(a, b, cands, [v for v in new.get("sparkline") or [] if _num(v)] or [v for v in [new.get("price")] if _num(v)])
+        if not used and splits.pending(a, b, cands):
+            return "split", []
+    f = splits.factor(used, max(a)) if used else 1
+    for n, o in ((new.get("price"), old.get("price")), (_last_close(new), _last_close(old))):
+        if _jumped(n * f if _num(n) else n, o):
+            return "jump", used
+    return None, used
+
+
 def _bad_price_unit(x):
     """`currency` / `price_unit_divisor` (BE-01): si una fila trae alguno, deben venir los dos y ser coherentes
     (100 para las divisas en subunidad, 1 para el resto). Su ausencia no se exige (filas arrastradas de feeds anteriores)."""
@@ -241,7 +263,8 @@ _DICT_SCHEMA = {   # secciones de un solo objeto: ruta -> claves permitidas
     "market_mood.altcoin_season": frozenset({"value", "outperforming", "total", "window_days", "btc_change_pct", "source"}) | _STALE,
     "staking": frozenset({"eth_lido"}),
     "staking.eth_lido": frozenset({"apr", "apr_sma7", "as_of", "source"}) | _STALE,
-    "health": frozenset({"stale_symbols", "history_reused", "profiles", "fx_stale", "budget_exhausted"}),
+    "health": frozenset({"stale_symbols", "history_reused", "profiles", "fx_stale", "budget_exhausted",
+                         "held", "splits"}),              # opcionales: símbolos retenidos por un salto y splits aplicados
     "health.profiles": frozenset({"stocks", "with_data", "fresh", "reused", "valuation_table", "valuation_table_nocap",
                                     "valuation_from_info", "valuation_currency_mismatch", "valuation_currency_unknown",
                                     "oldest_days", "older_than_7d"}),
@@ -576,6 +599,17 @@ def check(d, m, prev=None, *, data_bytes, prev_bytes=0, fred_key_set=False, toda
     need(not ("budget_exhausted" in hl and not isinstance(hl["budget_exhausted"], bool)), "health.budget_exhausted debe ser booleano")
     if hl.get("budget_exhausted") is True:
         warnings.append(Alert("se agotó el presupuesto de tiempo del job: alguna fase (Yahoo, iShares, FRED, CoinGecko...) se saltó peticiones; el feed está incompleto o con datos arrastrados"))
+    # Splits: `held` = retenidos en lo publicado por un salto sin explicación; `splits` = {símbolo: [[fecha, ratio]]} aplicados. Opcionales.
+    held, declared = hl.get("held", []), hl.get("splits", {})
+    split_ok = isinstance(held, list) and all(isinstance(s, str) for s in held) and isinstance(declared, dict) and all(splits.valid(v) for v in declared.values())
+    need(split_ok, "health.held / health.splits mal formados")
+    held, declared = (held, declared) if split_ok else ([], {})
+    split_limit = splits.limit(sum(len(_rows(d, k)) for k in HISTORY_LISTS))
+    if len(held) > split_limit:
+        reg.append("%d símbolos con un salto de nivel sin explicación (máx. %d): fallo generalizado: %s" % (len(held), split_limit, held[:6]))
+    elif held:
+        warnings.append(Alert("símbolos RETENIDOS en lo publicado por un salto de nivel que Yahoo no explica con un split; se sueltan solos si se confirma, o con "
+                              "allow_regression tras comprobarlo: %s" % held))
     odd_ev = []
     for x in stocks:
         mc, ev = x.get("market_cap"), x.get("enterprise_value")
@@ -679,14 +713,29 @@ def check(d, m, prev=None, *, data_bytes, prev_bytes=0, fred_key_set=False, toda
                     reg.append("%s: histórico acortado >%d %% en %d símbolos (tolerancia %d): %s" % (k, int(MAX_HISTORY_LOSS * 100), len(short), tol, short[:6]))
         # Salto de nivel (BE-05): ×10/×100 respecto al feed anterior = cambio de unidad o reescalado, no un movimiento de mercado.
         # Se mira el precio de la fila y el último cierre del histórico (este último, por si solo se reescala la serie).
+        applied = []
         for k in HISTORY_LISTS:
             ps = {x.get("symbol"): x for x in _rows(prev, k) if x.get("symbol")}
-            jumps = sorted(str(x.get("symbol")) for x in _rows(d, k)
-                           if x.get("symbol") in ps
-                           and (_jumped(x.get("price"), ps[x.get("symbol")].get("price"))
-                                or _jumped(_last_close(x), _last_close(ps[x.get("symbol")]))))
+            jumps, false_split = [], []
+            for x in _rows(d, k):
+                sym = x.get("symbol")
+                if sym not in ps:
+                    continue
+                why, used = row_continuity(x, ps[sym], declared.get(sym))
+                if why == "jump":
+                    jumps.append(str(sym))
+                elif why or (sym in declared and not used):
+                    false_split.append(str(sym))
+                if used:
+                    applied.append("%s %s" % (sym, " ".join("%s x%g" % tuple(u) for u in used)))
+            if false_split:
+                reg.append("%s: split declarado que no cuadra con las series: %s" % (k, sorted(false_split)[:6]))
             if jumps:
-                reg.append("%s: salto de nivel (>×%g) respecto al feed anterior, ¿cambio de unidad, reescalado o split?: %s" % (k, MAX_PRICE_JUMP, jumps[:6]))
+                reg.append("%s: salto de nivel (>×%g) respecto al feed anterior, ¿cambio de unidad, reescalado o split?: %s" % (k, MAX_PRICE_JUMP, sorted(jumps)[:6]))
+        if applied:
+            warnings.append("splits confirmados y publicados: %s" % applied[:8])
+        if len(applied) > split_limit:
+            reg.append("splits en %d símbolos a la vez (máx. %d): no es creíble" % (len(applied), split_limit))
         # Perfiles: si de golpe muchas menos acciones traen fundamentales, Yahoo .info está fallando (solo aviso: los
         # precios y gráficos no dependen de ello y el dashboard conserva el último perfil bueno).
         n_prev = sum(1 for x in _rows(prev, "stocks") if "market_cap" in x)

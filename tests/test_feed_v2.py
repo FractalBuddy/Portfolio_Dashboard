@@ -99,7 +99,8 @@ def test_rebase_por_split_baja_la_serie_entera_otra_vez(world, tmp_path):
     before = jl(out1, "s/AAPL/d/2020.json")["c"][0]
     world.scale["AAPL"] = 0.5                                                  # split 2:1: Yahoo reescribe todo el pasado
     world.calls.clear()
-    out2, run = gen(tmp_path, "s2", prev=out1, now=NOW + timedelta(hours=6))
+    # REQUISITO CAMBIADO (FIXES_SPLITS_AUTO): sin split anunciado, el símbolo se retiene; aquí solo se prueba la descarga entera (test_splits_e2e.py: el resto).
+    out2, run = gen(tmp_path, "s2", prev=out1, now=NOW + timedelta(hours=6), allow_regression=True)
     assert ("AAPL", "1mo", "1d") in world.calls and ("AAPL", "10y", "1d") in world.calls
     assert jl(out2, "s/AAPL/d/2020.json")["c"][0] == pytest.approx(before * 0.5, rel=1e-5)
     assert jl(out2, "health.json")["problems"]["rebased"] == ["AAPL"]
