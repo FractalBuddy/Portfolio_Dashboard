@@ -115,10 +115,10 @@ TIER_MIN_INTERVAL_HOURS = {"hot": 0.75, "warm": 20, "cold": 6 * 24}
 _SETTLE_FX_FUTURES = (22, 0)
 _SETTLE_DEFAULT = (21, 30)                     # América
 _SETTLE_EUROPE = (17, 0)
-_SETTLE_BY_SUFFIX = {".T": (7, 0), ".KS": (7, 0), ".AX": (6, 30), ".SS": (7, 30), ".SZ": (7, 30), ".HK": (9, 0), ".NS": (10, 30), ".BO": (10, 30)}
+_SETTLE_BY_SUFFIX = {".T": (7, 0), ".TW": (6, 0), ".KS": (7, 0), ".AX": (6, 30), ".SS": (7, 30), ".SZ": (7, 30), ".HK": (9, 0), ".NS": (10, 30), ".BO": (10, 30)}
 _SETTLE_BY_SUFFIX.update({s: _SETTLE_EUROPE for s in (".DE", ".F", ".PA", ".MC", ".AS", ".BR", ".LS", ".MI", ".VI", ".HE", ".IR", ".L", ".IL",
                                                        ".SW", ".CO", ".ST", ".OL", ".WA")})
-_SETTLE_BY_CURRENCY = {"JPY": (7, 0), "KRW": (7, 0), "AUD": (6, 30), "CNY": (7, 30), "HKD": (9, 0), "INR": (10, 30)}
+_SETTLE_BY_CURRENCY = {"JPY": (7, 0), "TWD": (6, 0), "KRW": (7, 0), "AUD": (6, 30), "CNY": (7, 30), "HKD": (9, 0), "INR": (10, 30)}
 _SETTLE_BY_CURRENCY.update({x: _SETTLE_EUROPE for x in ("EUR", "GBP", "GBp", "CHF", "DKK", "SEK", "NOK", "PLN")})
 
 
