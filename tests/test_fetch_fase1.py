@@ -157,6 +157,9 @@ def test_ax06_el_job_fetch_sin_la_cache_es_identico_al_de_antes(wf_name):
     job["steps"] = [s for s in job["steps"] if s.get("name") not in added]
     build = next(s for s in job["steps"] if s.get("name") == build_step)
     assert build["env"].pop("YF_CACHE_DIR") == "${{ runner.temp }}/yf-cache"
+    if wf_name == "update-data.yml":
+        # REQUISITO CAMBIADO (FIXES_SPLITS_AUTO): el generador recibe allow_regression (en v2 lo quita fetch_sin_cache_sitio).
+        assert build["env"].pop("SANITY_ALLOW_REGRESSION") == "${{ inputs.allow_regression }}"
     assert hashlib.sha256(json.dumps(job, sort_keys=True).encode()).hexdigest() == before
 
 

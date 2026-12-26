@@ -48,6 +48,7 @@ import crypto_history as ch
 import profile_v2 as pf
 import feed_v2_common as c
 import fetch_market_data as fm
+import splits as sp
 import sanity_check_v2 as sc      # solo biblioteca estándar; AT-04: las MISMAS reglas que el job publish
 
 # --- Cadencia y cupos -------------------------------------------------------------------------------------------------------------
@@ -346,6 +347,11 @@ class Run:
         self.profiles = Counter()      # IMPL2, bloque 3: recuento de s/<SYM>/p.json de este run (solo para el log)
         self.isolated = {}             # AT-04: símbolo o id de cripto -> {ruta inválida: "restored" | "excluded"}
         self.isolate_off = False       # AT-04: demasiados inválidos a la vez: no se aparta nada y el validador bloquea
+        self.allow_regression = False  # el dueño ha lanzado el run con allow_regression: no se retiene ningún salto
+        self.splits_seen = {}          # símbolo -> [[fecha, ratio]] que da Yahoo en la descarga de este run
+        self.splits = {}               # símbolo -> los que explican su cambio de nivel (se declaran en health.json; el validador repite las cuentas)
+        self.held = {}                 # símbolo -> regla de continuidad que incumple sin explicación
+        self.prev_held = {}            # los que el run anterior dejó retenidos
         self.prev_state = self._load_prev_state()
 
     # -- E/S -----------------------------------------------------------------------------------------------------------------
@@ -381,6 +387,8 @@ class Run:
         if not isinstance(h, dict):                                            # sin health.json (ya no cabía): el mismo documento, por trozos
             h = self.read_prev_split("health")
         st = h.get("symbols") if isinstance(h, dict) else None
+        held = (h.get("problems") or {}).get("held") if isinstance(h, dict) else None
+        self.prev_held = {s: w for s, w in held.items() if w in sc.HELD_REASONS} if isinstance(held, dict) else {}
         return st if isinstance(st, dict) else {}
 
     def read_prev_split(self, name):
@@ -539,8 +547,9 @@ class Run:
                     return "fail", "unit"
                 if len(new2) < 2:
                     return "fail", "empty"
-                new, dropped, recent, rewrite_all = new2, dropped2, [], True
+                df, new, dropped, recent, rewrite_all = df2, new2, dropped2, [], True
                 self.problems["rebased"].append(sym)
+        self.splits_seen[sym] = sp.from_history(df)
         merged = merge_bars(recent, new)
         # AU-06: picos aislados (un tick roto que vuelve al nivel anterior) y huecos de más de un año dentro de la serie. Un pico se descarta como una barra
         # con cierre <= 0 (se anota con motivo `spike` y cuenta para el tope de abajo); así no llega nunca a un año cerrado, que luego no se reescribe.
@@ -644,7 +653,8 @@ class Run:
     # -- Símbolo que no se ha actualizado en este run ------------------------------------------------------------------------
     def carry(self, entry, failed):
         """Conserva los datos publicados del símbolo (los años por byte). Si falló hoy, su latest.json se marca `stale`; si lleva más de
-        STALE_CARRY_MAX_DAYS así, se retira (los años de histórico se conservan). Devuelve True si queda un latest."""
+        STALE_CARRY_MAX_DAYS así, se retira (los años de histórico se conservan), salvo que esté retenido por un salto (sigue hasta que se resuelva).
+        Devuelve True si queda un latest."""
         sym = entry["symbol"]
         cutoff_year = self.today.year - c.HISTORY_YEARS + 1
         for y in self.prev_year_files(sym):
@@ -654,7 +664,7 @@ class Run:
         if not isinstance(old, dict) or not isinstance(old.get("price"), (int, float)):
             return False
         as_of = parse_day(old.get("as_of"))
-        if as_of is None or (failed and (self.today - as_of).days > STALE_CARRY_MAX_DAYS):
+        if as_of is None or (failed and sym not in self.held and sym not in self.prev_held and (self.today - as_of).days > STALE_CARRY_MAX_DAYS):
             return False
         if failed:
             old = dict(old)
@@ -778,15 +788,31 @@ class Run:
         for rel, errs in sc.invalid_symbol_files(self.out, [r for r in self.written if c.classify_path(r)[0] in kinds], self.registry, self.today).items():
             bad.setdefault(c.classify_path(rel)[1] or rel[len("crypto/h/"):-len(".json")], {})[rel] = errs
         limit = c.isolate_limit(self.registry)
-        if len(set(self.isolated) | set(bad)) > limit:
+        if len(set(self.isolated) | set(self.held) | set(bad)) > limit:
             self.isolate_off = True
             log("  ! %d símbolos con datos inválidos (máx. %d): fallo generalizado, no se aparta ninguno y el validador bloqueará la publicación" % (
-                len(set(self.isolated) | set(bad)), limit))
+                len(set(self.isolated) | set(self.held) | set(bad)), limit))
             return {}
         for key, rels in sorted(bad.items()):
             for rel, errs in sorted(rels.items()):
                 log("  ! %s: dato inválido, se aparta: %s" % (key, " | ".join(errs)[:300]))
         return bad
+
+    def restore(self, entry):
+        """El símbolo entero vuelve a lo publicado antes, marcado `stale`; si eso no valida (o no hay), se queda fuera.
+        Devuelve (tenía latest en este run, conserva uno, le queda algún fichero)."""
+        sym = entry["symbol"]
+        mine = lambda: [r for r in self.written if c.classify_path(r)[1] == sym]                         # noqa: E731
+        for rel in mine():
+            self.drop(rel)
+        had = self.latest.pop(sym, None) is not None
+        kept = self.carry(entry, failed=True)
+        if sc.invalid_symbol_files(self.out, mine(), self.registry, self.today):
+            for rel in mine():
+                self.drop(rel)
+            self.latest.pop(sym, None)
+            kept = False
+        return had, kept, bool(mine())
 
     def isolate_prices(self):
         """Precio inválido (latest.json o diario): el símbolo entero vuelve a lo publicado antes, marcado `stale`, como si hoy hubiera fallado; si eso
@@ -798,18 +824,9 @@ class Run:
                     self.drop(rel)
                 self.isolated[sym] = {rel: "excluded" for rel in rels}
                 continue
-            mine = lambda: [r for r in self.written if c.classify_path(r)[1] == sym]                     # noqa: E731,B023
-            for rel in mine():
-                self.drop(rel)
-            had = self.latest.pop(sym, None) is not None
-            kept = self.carry(entries[sym], failed=True)
-            if sc.invalid_symbol_files(self.out, mine(), self.registry, self.today):
-                for rel in mine():
-                    self.drop(rel)
-                self.latest.pop(sym, None)
-                kept = False
+            had, kept, has_files = self.restore(entries[sym])
             self.isolated[sym] = {rel: "restored" if kept and rel in self.written else "excluded" for rel in rels}
-            self.mark_isolated(entries[sym], had, kept, bool(mine()))
+            self.mark_isolated(entries[sym], had, kept, has_files)
 
     def mark_isolated(self, entry, had, kept, has_files):
         """Estado y contadores del símbolo apartado: un fallo más (`parse`), con el `last_ok` de antes, para que el próximo run lo vuelva a pedir."""
@@ -833,6 +850,43 @@ class Run:
         if not has_files:
             now.pop("last_ok", None)                                             # sin nada publicado, le toca en el próximo run (alta de nuevo)
         self.state[sym] = now
+
+    # -- Saltos de nivel: split confirmado o símbolo retenido -----------------------------------------------------------------
+    def hold_jumps(self):
+        """Cada símbolo actualizado pasa las MISMAS reglas de continuidad que en el job `publish`. Si las incumple, vuelve a lo publicado y se queda ahí
+        (sin contar como fallo: le vuelve a tocar en cada run) hasta que un split lo explique o el dueño lance con allow_regression. Por encima del tope de
+        símbolos no se retiene ninguno y el validador bloquea (counts.held). Va antes de macro, que usa estos precios."""
+        entries = {e["symbol"]: e for e in self.registry}
+        fresh = {s for s in self.splits_seen if (self.state.get(s) or {}).get("last_ok") == self.generated_at} if self.prev else set()
+        # Un retenido que hoy falló, se aplazó o se apartó ya lleva lo publicado, pero sigue contando y avisando como retenido.
+        self.held = {s: w for s, w in self.prev_held.items() if s in self.latest and s not in fresh}
+        for sym in sorted(fresh):
+            closed = [r for r in (c.year_path(sym, y) for y in self.prev_year_files(sym) if sc.closed_year(y, self.today))]
+            bad, used = sc.symbol_continuity(
+                self.out, self.prev, sym, self.latest[sym], self.splits_seen[sym], self.today, gone=any(r not in self.written for r in closed),
+                rewritten=any(r in self.written and not self.same_as_prev(r) for r in closed), was_held=sym in self.prev_held)
+            if used:
+                self.splits[sym] = used
+                log("  ~ %s: split confirmado %s%s" % (sym, used, " (pero incumple otra regla)" if bad else ""))
+            if bad and not self.allow_regression:
+                self.held[sym] = next(k for k in sc.HELD_REASONS if k in bad)
+                log("  ! %s: salto o reescalado sin explicación %s; splits de Yahoo: %s" % (sym, bad, self.splits_seen[sym][-3:]))
+        n, limit = len(set(self.isolated) | set(self.held)), c.isolate_limit(self.registry)
+        if self.held and n > limit:
+            log("  ! %d símbolos con un salto sin explicación o apartados (máx. %d): no se retiene ninguno y el validador bloqueará la publicación" % (n, limit))
+            return
+        for sym in sorted(fresh & set(self.held)):
+            _had, kept, has_files = self.restore(entries[sym])
+            self.splits.pop(sym, None)
+            self.stats["updated"] -= 1
+            self.stats["carried_stale"] += 1 if kept else 0
+            old = self.prev_state.get(sym) or {}
+            now = {k: old[k] for k in ("last_ok", "dropped", "dropped_why") if old.get(k) is not None and (has_files or k != "last_ok")}
+            self.state[sym] = dict(now, status="active", fail_streak=0, last_try=self.generated_at, tier=entries[sym]["tier"])
+
+    def same_as_prev(self, rel):
+        with open(os.path.join(self.out, *rel.split("/")), "rb") as a, open(self.prev_path(rel), "rb") as b:
+            return a.read() == b.read()
 
     def isolate_files(self, kinds):
         """Fichero suelto inválido (p.json, crypto/h/<id>.json): se repone el publicado antes si valida; si no, se omite. El precio no se toca."""
@@ -1140,6 +1194,12 @@ class Run:
         if self.isolated:                                                      # AT-04: aditivo; sin símbolos apartados, health.json es el de siempre
             counts["isolated"] = len(self.isolated)
             doc["problems"]["invalid_files"] = capd({rel: act for rels in self.isolated.values() for rel, act in rels.items()})
+        if self.held:                                                          # aditivos: solo aparecen si hay algún caso
+            n = len(set(self.held) - set(self.isolated))                       # (uno que además esté apartado ya cuenta en `isolated`)
+            counts.update({"held": n} if n else {})
+            doc["problems"]["held"] = capd(self.held)
+        if self.splits:
+            doc["problems"]["splits"] = dict(sorted(self.splits.items()))
         yh = yahoo_http_doc(getattr(self, "yahoo_http", None))
         if yh is not None:                                                     # IMPL1 (P1 = A): aditivo, al final de `run`
             doc["run"]["yahoo_http"] = yh
@@ -1293,19 +1353,21 @@ def build_calendar(today):
 
 
 # ------------------------------------------------------------------------------------------------------------------------------
-def generate(registry, out, prev=None, now=None, force_all=False, lists=None):
+def generate(registry, out, prev=None, now=None, force_all=False, lists=None, allow_regression=False):
     """Genera el sitio v2 en `out`. Devuelve el Run (para los tests y el resumen)."""
     now = now or datetime.now(timezone.utc)
     if os.path.exists(out) and os.listdir(out):
         raise FileExistsError("--out debe estar vacío o no existir: no se borra nada")
     os.makedirs(out, exist_ok=True)
     run = Run(registry, out, prev, now, force_all=force_all, lists=lists)
+    run.allow_regression = allow_regression
     t0 = time.monotonic()
     yf0 = fm._YF_REQS
     # fm.YahooHttpCount: peticiones HTTP REALES a Yahoo (FIXES_FETCH_FASE1, AX-10). Desde IMPL1 (P1 = A) también en health.json como run.yahoo_http.
     with Counting() as http, fm.YahooHttpCount() as yhttp:
         run.run_symbols()
         run.isolate_prices()
+        run.hold_jumps()
         run.build_crypto()
         run.build_crypto_history()
         run.build_macro()
@@ -1337,7 +1399,8 @@ def main(argv=None):
     fm._DEADLINE = time.monotonic() + V2_YAHOO_BUDGET_SECONDS
     fm._HARD_DEADLINE = time.monotonic() + V2_HARD_BUDGET_SECONDS
     force = a.force_all or os.environ.get("FEED_V2_FORCE_ALL", "").lower() in ("1", "true", "yes")
-    run = generate(registry, a.out, a.prev if a.prev and os.path.isdir(a.prev) else None, force_all=force, lists=lists)
+    run = generate(registry, a.out, a.prev if a.prev and os.path.isdir(a.prev) else None, force_all=force, lists=lists,
+                   allow_regression=os.environ.get("SANITY_ALLOW_REGRESSION", "").lower() in ("1", "true", "yes", "on"))
     s = run.stats
     print("v2: %d en el registro, %d tocaban, %d actualizados, %d fallidos, %d aplazados, %d con descarga larga; %d peticiones a Yahoo (%d llamadas); "
           "%d bytes en total" % (len(registry), s["due"], s["updated"], s["failed"], s["deferred"], run.backfills, run.yahoo_paced,

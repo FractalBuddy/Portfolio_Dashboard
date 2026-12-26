@@ -23,6 +23,8 @@ def fetch_sin_cache_sitio(job):
     dl = next(s for s in job["steps"] if s.get("name") == DL)
     assert dl["run"] == DL_BEFORE + CACHE_ARGS and dl["env"].pop("FEED_USE_CACHE") == "${{ vars.FEED_USE_CACHE }}"
     dl["run"] = DL_BEFORE
+    # REQUISITO CAMBIADO (FIXES_SPLITS_AUTO): el generador recibe allow_regression, para soltar un símbolo retenido por un salto.
+    assert next(s for s in job["steps"] if s.get("name") == "Build feed v2")["env"].pop("SANITY_ALLOW_REGRESSION") == "${{ inputs.allow_regression }}"
     return job
 
 

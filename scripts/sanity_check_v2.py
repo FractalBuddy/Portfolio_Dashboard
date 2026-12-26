@@ -16,11 +16,12 @@ Qué comprueba:
   * SERIES: fechas ISO estrictamente crecientes y no futuras, close finito > 0, low <= close <= high, latest.json coherente con la última barra.
   * CONTINUIDAD contra el sitio anterior (--prev): 0,5 < precio_nuevo/precio_anterior < 2 por símbolo, mediana de cierres nuevo/anterior en las
     fechas solapadas ≈ 1 (detecta un rescalado x100 aunque cambie todo el histórico a la vez), años cerrados sin tocar, símbolos que no
-    desaparecen, el sitio no encoge, generated_at no retrocede.
+    desaparecen, el sitio no encoge, generated_at no retrocede. Un split declarado en health.json (problems.splits) se acepta solo si las cuentas
+    repetidas aquí sobre las series lo confirman (splits.py).
 
 Variables de entorno opcionales:
     EXPECT_PREV=true              el sitio anterior debería existir (no es el primer run): si falta o no se pudo bajar, NO se trata como primer run (BE-06).
-    SANITY_ALLOW_REGRESSION=true  las reglas de CONTINUIDAD pasan a ser avisos (cambio intencionado: un split, un símbolo retirado...). Las absolutas
+    SANITY_ALLOW_REGRESSION=true  las reglas de CONTINUIDAD pasan a ser avisos (cambio intencionado: un símbolo retirado, un salto comprobado a mano...). Las absolutas
                                   siguen bloqueando.
 
 Código de salida: 0 = publicable, 1 = no publicar.
@@ -36,6 +37,7 @@ import sys
 from math import ceil
 
 import feed_v2_common as c
+import splits as sp
 
 
 class Alert(str):
@@ -69,6 +71,7 @@ ALT_WINDOW_DAYS = 90             # = fm.ALT_WINDOW_DAYS
 ALT_TOP_N = 50                   # = fm.ALT_TOP_N
 ALT_MIN_COINS = 30               # = fm.ALT_MIN_COINS
 INDEX_STATUSES = ("ok", "insufficient_history")
+HELD_REASONS = ("split", "jump", "rescaled", "closed_years")   # reglas de continuidad por símbolo (symbol_continuity)
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -325,7 +328,8 @@ HEALTH_SPEC = obj({
     # IMPL2: aditivo y opcional. Resumen del historial cripto propio (sin la comparación con v1, que va solo al log).
     "crypto_history": obj({"coins": integer(0, CRYPTO_HIST_MAX_FILES), "days_min": integer(0, CRYPTO_HIST_MAX_POINTS, nullable=True),
                            "days_median": integer(0, CRYPTO_HIST_MAX_POINTS, nullable=True), "index_status": enum(*INDEX_STATUSES, "none")}),
-    "counts": obj({**{k: integer(0, 10**6) for k in _COUNTS}, "isolated": integer(1, 10**6)}, required=set(_COUNTS)),      # `isolated`: AT-04, opcional
+    "counts": obj({**{k: integer(0, 10**6) for k in _COUNTS}, "isolated": integer(1, 10**6), "held": integer(1, 10**6)},
+                  required=set(_COUNTS)),                                        # `isolated` (AT-04) y `held` (splits), opcionales
     "problems": obj({**{k: seq(symbol, 40) for k in ("rebased", "deferred", "frozen", "suspect")},
                      "unit_mismatch": mapping(c.SYMBOL_RE, obj({"registro": text(20, re.compile(r"^[A-Za-z]{3,4}/[a-z]{4,8}$")),
                                                                 "yahoo": text(4, re.compile(r"^[A-Za-z]{3,4}$"), nullable=True)}), 40),
@@ -333,7 +337,10 @@ HEALTH_SPEC = obj({
                      "dropped_bars": mapping(c.SYMBOL_RE, obj({"n": integer(1, 10**6), "dates": seq(day(), 10),
                                                                "reasons": mapping(_DATE_RE, enum(*DROP_REASONS), 10)}), 40),
                      # AT-04: aditivo y opcional; ruta del fichero inválido -> qué se hizo con él
-                     "invalid_files": mapping(re.compile(r"^(?:s|crypto/h)/[A-Za-z0-9._^=/\-]{1,100}\.json$"), enum("restored", "excluded"), 40)},
+                     "invalid_files": mapping(re.compile(r"^(?:s|crypto/h)/[A-Za-z0-9._^=/\-]{1,100}\.json$"), enum("restored", "excluded"), 40),
+                     # Splits: aditivos y opcionales. held: símbolo retenido en lo publicado -> regla que incumplía; splits: [[fecha, ratio]] aplicados
+                     "held": mapping(c.SYMBOL_RE, enum(*HELD_REASONS), 40),
+                     "splits": mapping(c.SYMBOL_RE, lambda v, ctx: None if sp.valid(v) else "no es una lista [[fecha, ratio]]", c.MAX_REGISTRY_SYMBOLS)},
                     required=set(_PROBLEMS)),
     "symbols": mapping(c.SYMBOL_RE, obj({"status": enum("active", "dormant", "invalid", "delisted"), "reason": enum("not_listed"), "fail_streak": integer(0, 1000),
                                           "last_ok": stamp, "last_try": stamp, "tier": enum(*c.TIERS), "dropped": seq(day(), 50),
@@ -740,7 +747,59 @@ def _prev_manifest(prev):
     return {"files": files, "generated_at": root.get("generated_at")}
 
 
-def check_continuity(site, prev, new_manifest_files, latest_new, ctx):
+def closed_year(year, today):
+    """¿Año cerrado que no se puede reescribir? (dentro de la ventana de c.HISTORY_YEARS; el anterior aún se asienta en enero-febrero)"""
+    return today.year - c.HISTORY_YEARS + 1 <= year < today.year and not (year == today.year - 1 and today.month <= 2)
+
+
+def _closes(root, sym, years=None):
+    """{fecha: cierre} del diario de un símbolo en la carpeta `root` (todos los años que haya, o los de `years`). Lo ilegible se omite."""
+    d = os.path.join(root, "s", sym, "d")
+    names = ["%04d.json" % y for y in years] if years is not None else sorted(os.listdir(d)) if os.path.isdir(d) else []
+    out = {}
+    for n in names:
+        doc = _try_json(os.path.join(d, n))
+        if isinstance(doc, dict) and isinstance(doc.get("d"), list) and isinstance(doc.get("c"), list):
+            out.update((x, v) for x, v in zip(doc["d"], doc["c"]) if _parse_day(x) and c.finite(v) and v > 0)
+    return out
+
+
+def symbol_continuity(site, prev, sym, new, splits, today, rewritten=False, gone=False, was_held=False):
+    """Reglas de continuidad de UN símbolo contra lo publicado: ({regla de HELD_REASONS: detalle}, splits que explican el cambio). `new`: su latest.json;
+    `splits`: [[fecha, ratio]] candidatos; `rewritten` / `gone`: algún año cerrado cambia / falta; `was_held`: ya estaba
+    retenido, y entonces el límite de salto se aplica aunque lo publicado sea viejo (si no, se soltaría solo por el paso de los días). La usan check_continuity y, antes de publicar, el
+    generador (feed_v2.Run.hold_jumps): una sola copia de las reglas. Las series se corrigen por el split solo si splits.explain lo confirma."""
+    out, used, near = {}, [], (today.year, today.year - 1)
+    if splits:
+        a = _closes(prev, sym)
+        # (`near`: el job publish solo baja esos dos años del sitio anterior; el generador, que los tiene todos, no debe aceptar más que él)
+        if a and int(max(a)[:4]) in near:
+            b = _closes(site, sym)
+            used = sp.explain(a, b, splits, new["sparkline"])
+            if not used and sp.pending(a, b, splits):
+                out["split"] = "anunciado y la serie no lo refleja bien"
+    if gone or (rewritten and not used):
+        out["closed_years"] = "años cerrados reescritos o desaparecidos"
+    old = _try_json(os.path.join(prev, "s", sym, "latest.json"))
+    if not isinstance(old, dict) or not c.finite(old.get("price")) or old["price"] <= 0:
+        return out, used
+    nd, od = _parse_day(new.get("as_of")), _parse_day(old.get("as_of"))
+    if nd and od and 0 <= (nd - od).days and (was_held or (nd - od).days <= MAX_COMPARE_GAP_DAYS):
+        r = new["price"] / old["price"] * sp.factor(used, old["as_of"])
+        if not (PRICE_RATIO_LIMITS[0] < r < PRICE_RATIO_LIMITS[1]):
+            out["jump"] = "x%.3g" % r
+    for y in near:
+        a, b = _closes(prev, sym, [y]), _closes(site, sym, [y])
+        ratios = [b[d] / pc * sp.factor(used, d) for d, pc in a.items() if d in b]
+        if len(ratios) >= MIN_OVERLAP:
+            m = statistics.median(ratios)
+            if abs(m - 1) > MEDIAN_RATIO_TOLERANCE:
+                out["rescaled"] = "x%.3g" % m
+                break
+    return out, used
+
+
+def check_continuity(site, prev, new_manifest_files, latest_new, ctx, splits=None):
     """Reglas de REGRESIÓN contra el sitio publicado anteriormente (carpeta v2 con su manifiesto, formato 1 o 2, latest.json por símbolo y el diario
     del año actual). Cada fallo va a ctx.regress (error, o aviso con allow_regression)."""
     pm = _prev_manifest(prev)
@@ -766,15 +825,12 @@ def check_continuity(site, prev, new_manifest_files, latest_new, ctx):
     elif lost:
         ctx.warn("desaparecen %d símbolos publicados antes: %s" % (len(lost), ", ".join(lost[:8])))
     # años cerrados sin tocar
-    grace = ctx.today.month <= 2
-    cutoff = ctx.today.year - c.HISTORY_YEARS + 1
     changed, gone = [], []
     for rel, v in prev_files.items():
         cls = c.classify_path(rel)
         if cls is None or cls[0] != "daily" or not isinstance(v, dict):
             continue
-        year = cls[2]
-        if year < cutoff or year >= ctx.today.year or (year == ctx.today.year - 1 and grace):
+        if not closed_year(cls[2], ctx.today):
             continue
         nv = new_manifest_files.get(rel)
         if nv is None:
@@ -782,37 +838,31 @@ def check_continuity(site, prev, new_manifest_files, latest_new, ctx):
                 gone.append(rel)
         elif nv.get("sha256") != v.get("sha256"):
             changed.append(rel)
+    # saltos de nivel por símbolo y mediana de cierres solapados; un split declarado solo cuenta si symbol_continuity lo confirma
+    splits = splits or {}
+    jumped, rescaled, applied, false_split = [], [], [], []
+    for sym, new in latest_new.items():
+        bad, used = symbol_continuity(site, prev, sym, new, splits.get(sym), ctx.today)
+        if used:
+            applied.append(sym)
+        if "split" in bad or (sym in splits and not used):
+            false_split.append(sym)
+        if "jump" in bad:
+            jumped.append("%s %s" % (sym, bad["jump"]))
+        if "rescaled" in bad:
+            rescaled.append("%s %s" % (sym, bad["rescaled"]))
+    changed = [rel for rel in changed if c.classify_path(rel)[1] not in applied]
     if changed:
         ctx.regress("años cerrados reescritos (%d): %s" % (len(changed), ", ".join(changed[:4])))
     if gone:
         ctx.regress("años cerrados desaparecidos (%d): %s" % (len(gone), ", ".join(gone[:4])))
-    # saltos de nivel por símbolo y mediana de cierres solapados
-    jumped, rescaled = [], []
-    for sym, new in latest_new.items():
-        old = _try_json(os.path.join(prev, "s", sym, "latest.json"))
-        if not isinstance(old, dict) or not c.finite(old.get("price")) or old["price"] <= 0:
-            continue
-        nd, od = _parse_day(new.get("as_of")), _parse_day(old.get("as_of"))
-        if nd and od and 0 <= (nd - od).days <= MAX_COMPARE_GAP_DAYS:
-            r = new["price"] / old["price"]
-            if not (PRICE_RATIO_LIMITS[0] < r < PRICE_RATIO_LIMITS[1]):
-                jumped.append("%s x%.3g" % (sym, r))
-        yr = ctx.today.year
-        for y in (yr, yr - 1):
-            rel = "s/%s/d/%04d.json" % (sym, y)
-            a, b = _try_json(os.path.join(site, *rel.split("/"))), _try_json(os.path.join(prev, *rel.split("/")))
-            if not (isinstance(a, dict) and isinstance(b, dict)):
-                continue
-            try:
-                new_c = dict(zip(a["d"], a["c"]))
-                ratios = [new_c[d] / pc for d, pc in zip(b["d"], b["c"]) if d in new_c and c.finite(pc) and pc > 0 and c.finite(new_c[d])]
-            except (KeyError, TypeError):
-                continue
-            if len(ratios) >= MIN_OVERLAP:
-                m = statistics.median(ratios)
-                if abs(m - 1) > MEDIAN_RATIO_TOLERANCE:
-                    rescaled.append("%s x%.3g" % (sym, m))
-                    break
+    if false_split:
+        ctx.regress("split declarado que no cuadra con las series en %d símbolos: %s" % (len(false_split), ", ".join(false_split[:6])))
+    if applied:
+        ctx.warn("splits confirmados y publicados en %d símbolos: %s" % (
+            len(applied), ", ".join("%s %s" % (s, " ".join("%s x%g" % tuple(x) for x in splits[s])) for s in applied[:8])))
+    if len(applied) > c.isolate_limit(ctx.reg.values()):
+        ctx.regress("splits en %d símbolos a la vez (máx. %d): no es creíble, no se publica" % (len(applied), c.isolate_limit(ctx.reg.values())))
     if jumped:
         ctx.regress("salto de nivel (precio nuevo / anterior fuera de %s) en %d símbolos: %s" % (PRICE_RATIO_LIMITS, len(jumped), ", ".join(jumped[:6])))
     if rescaled:
@@ -920,7 +970,9 @@ def check_site(site, registry, prev=None, *, today=None, allow_regression=False,
     if prev_ok:
         nm = docs.get("manifest")
         if isinstance(nm, dict) and isinstance(nm.get("files"), dict):
-            check_continuity(site, prev, nm["files"], latest_new, ctx)
+            decl = (docs["health"].get("problems") or {}).get("splits") if isinstance(docs.get("health"), dict) else None
+            decl = {s: v for s, v in decl.items() if sp.valid(v)} if isinstance(decl, dict) else {}      # (lo mal formado ya es error de esquema)
+            check_continuity(site, prev, nm["files"], latest_new, ctx, decl)
     elif expect_prev:
         ctx.regress("se esperaba un sitio anterior (EXPECT_PREV) y no hay ninguno utilizable: no se trata como primer run")
     else:
@@ -1022,6 +1074,9 @@ def _check_health(h, ctx):
     n, lim = (h.get("counts") or {}).get("isolated", 0), c.isolate_limit(ctx.reg.values())
     if isinstance(n, int) and n > lim:
         ctx.err("health.json: %d símbolos apartados por datos inválidos (máx. %d): fallo generalizado, no se publica" % (n, lim))
+    held = (h.get("counts") or {}).get("held", 0)
+    if isinstance(n, int) and isinstance(held, int) and held and n + held > lim:
+        ctx.regress("health.json: %d símbolos con un salto sin explicación y %d apartados (máx. %d en total): fallo generalizado, no se publica" % (held, n, lim))
 
 
 def _health_alerts(h, ctx, latest_new=None):
@@ -1074,6 +1129,10 @@ def _health_alerts(h, ctx, latest_new=None):
     if invalid:                                                                  # AT-04
         ctx.warn("%s símbolos apartados por datos inválidos, el resto se publica: %s" % (
             counts.get("isolated"), ", ".join("%s (%s)" % (r, a) for r, a in sorted(invalid.items())[:8])))
+    held = problems.get("held") or {}
+    if held:
+        ctx.warn("%d símbolos RETENIDOS en lo publicado por un salto o reescalado que Yahoo no explica con un split; se sueltan solos si se confirma, o con "
+                 "allow_regression tras comprobarlo: %s" % (len(held), ", ".join("%s (%s)" % (s, w) for s, w in sorted(held.items())[:8])), alert=True)
     rebased = problems.get("rebased") or []
     if rebased:
         ctx.warn("series bajadas enteras otra vez por rebase (split/ajuste): %s" % ", ".join(str(s) for s in rebased[:8]))
