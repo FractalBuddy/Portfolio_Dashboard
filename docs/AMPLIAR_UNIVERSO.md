@@ -19,7 +19,7 @@ publica nada a medias).
 | `name` | sí | 1-80 caracteres, sin `<`, `>` ni controles. Se publica. |
 | `currency` | sí | Divisa de cotización **tal cual** la da Yahoo, 3-4 letras, distingue mayúsculas: `GBp` (peniques) ≠ `GBP` (libras); `ZAc`, `ILA`, `USd` son subunidades. |
 | `unit` | sí | `currency` · `subunit` (obligatoria si y solo si la divisa es una subunidad: `GBp`/`GBX`, `ZAc`/`ZAC`, `ILA`/`ILa`, `USd`/`USX`) · `points` (índices `^…`) · `rate` (pares `…=X`). |
-| `tier` | sí | `hot` (cada run + intradía), `warm` (~1 vez al día), `cold` (~1 vez a la semana). |
+| `tier` | sí | `hot` (cada run + intradía), `warm` y `cold` (una vez tras cada cierre de su mercado; solo publican sesiones cerradas). |
 | `status` | sí | Una fila **nueva** entra `dormant` (no se pide ni se publica) y pasa a `active` tras la sonda. `invalid`/`delisted` no se escriben a mano: los pone el generador en `health.json`. |
 | `fail_streak` | sí | `0` (el contador real vive en `health.json`). |
 | `country` | no | ISO 3166-1 alfa-2 en mayúsculas (`US`, `SA`, `KR`, `CN`). No se publica. |
@@ -28,7 +28,7 @@ publica nada a medias).
 Cualquier otro campo es un error (a propósito: nada de ISIN, URL, ids de ficha ni datos del dueño en el registro público).
 
 **Qué tier elegir**: el más barato que cumpla. `warm` para acciones y ETF de un dashboard (1 petición al día). `hot` solo si hace falta intradía o
-refresco en cada run (≥ 2 peticiones por run). `cold` para lo que cambia poco o se mira poco (1 petición a la semana).
+refresco en cada run (≥ 2 peticiones por run). `cold` hoy se comporta igual que `warm` (se conserva por compatibilidad del registro).
 
 **Divisa y unidad**: compruébalas en la ficha de Yahoo del símbolo. En Londres (`.L`), Johannesburgo (`.JO`) y Tel Aviv (`.TA`) casi todo cotiza en
 subunidad (`GBp`, `ZAc`, `ILA`) — pero no todo: algunos ETF de Londres cotizan en `USD` o `GBP`. Nunca se adivina: si la sonda no ve la divisa, no se activa.
@@ -166,9 +166,7 @@ del registro real) y cambiada en `auditorias/FIXES_ESCALA_V2.md`. El registro si
 **`index.json` y `health.json` por trozos** (`auditorias/FIXES_INDEX_HEALTH_TROZOS.md`): ya se publican los trozos, además de los enteros. Para pasar de ~1.300 filas
 faltan tres decisiones: que el cliente lea los trozos (contrato § 3), `MONOLITH_REQUIRED = False` y subir `MAX_REGISTRY_SYMBOLS`, `MAX_SITE_FILES` y `MAX_SITE_BYTES`.
 
-**Warm escalonado, apagado** (`auditorias/FIXES_WARM_ESCALONADO.md`): con `WARM_STAGGER = True` en `scripts/feed_v2.py` (o `FEED_WARM_STAGGER=true` en el entorno
-del paso «Build feed v2», que hoy el workflow **no** pasa), cada run refresca 1/8 de los warm en vez de todos en el primero del día. Solo tiene sentido con ~8 runs al
-día o más: con 3, un warm tardaría hasta 4 días en refrescarse. Es una decisión del dueño antes de pasar de ~800 filas.
+**Reparto en el día.** No hace falta escalonar: cada mercado cierra a una hora distinta y sus símbolos se piden después.
 
 Con los topes nuevos lo que manda a 1.000 ya no es un tope propio sino **el tiempo de Yahoo** (~9,3 min del presupuesto de 13 en el run diario y ~16 min
 el primer run de cada mes, que aplaza símbolos): ver `DISENO_ESCALA_V2.md` § 4 antes de pasar de ~600 filas.

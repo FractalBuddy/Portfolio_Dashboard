@@ -102,13 +102,13 @@ def test_el_manifest_clasico_no_cambia_lista_solo_los_ficheros_de_datos(site):
 def test_un_trozo_solo_cambia_si_cambian_los_ficheros_de_su_simbolo(two_runs):
     prev, new = two_runs
     r1, r2 = jl(prev, c.MANIFEST_ROOT), jl(new, c.MANIFEST_ROOT)
-    for sym in ("EIMI.L", "USDJPY=X"):                        # warm: no tocaba en el run 2 (se copian sus ficheros)
+    for sym in ("USDJPY=X",):                                  # warm sin cierre entre medias: no tocaba en el run 2 (se copian sus ficheros)
         assert raw(prev, c.shard_path(sym)) == raw(new, c.shard_path(sym))
         assert r1["symbols"][sym] == r2["symbols"][sym]
     for sym in ("AAPL", "^GSPC", "SWDA.L"):                   # hot: latest.json lleva generated_at nuevo
         assert r1["symbols"][sym] != r2["symbols"][sym]
     changed = sorted(s for s in r2["symbols"] if r1["symbols"].get(s) != r2["symbols"][s])
-    assert changed == sorted(e["symbol"] for e in REG if e["kind"] == "yahoo" and e["tier"] == "hot")
+    assert changed == sorted([e["symbol"] for e in REG if e["kind"] == "yahoo" and e["tier"] == "hot"] + ["EIMI.L"])
 
 
 def test_el_sitio_pasa_el_validador_con_y_sin_sitio_anterior(two_runs):
@@ -142,7 +142,7 @@ def test_cliente_nuevo_pide_solo_los_trozos_que_cambiaron(two_runs):
             data = raw(new, c.shard_path(sym))
             assert len(data) == v["bytes"] and hashlib.sha256(data).hexdigest() == v["sha256"]
             pedidos.append(sym)
-    assert sorted(pedidos) == sorted(e["symbol"] for e in REG if e["kind"] == "yahoo" and e["tier"] == "hot")
+    assert sorted(pedidos) == sorted([e["symbol"] for e in REG if e["kind"] == "yahoo" and e["tier"] == "hot"] + ["EIMI.L"])
 
 
 class _Quiet(SimpleHTTPRequestHandler):
