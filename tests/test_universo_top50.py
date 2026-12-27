@@ -8,9 +8,11 @@ import re
 import pytest
 
 import feed_v2_common as c
+from registro_base import registro_sin_top800
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-REGISTRY = ROOT / "registry.json"
+# REQUISITO CAMBIADO (top 800): se mira el registro sin las tandas top800 (tests/registro_base.py).
+REGISTRY = registro_sin_top800()
 LIST_ID = "top50-mcap@2026-11-13"            # id de ejemplo para los tests sintéticos de formato (ya no está en el registro real)
 # F6 (auditorias/FIXES_F6_TOP50.md): la lista del 13-11 queda sustituida por la del 27-11 en el registro real.
 REAL_LIST_ID = "top50-mcap@2026-11-27"

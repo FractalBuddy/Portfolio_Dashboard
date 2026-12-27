@@ -12,9 +12,11 @@ from datetime import datetime, timezone
 import pytest
 
 import feed_v2_common as c
+from registro_base import registro_sin_top800
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-REGISTRY = ROOT / "registry.json"
+# REQUISITO CAMBIADO (top 800): se mira el registro sin las tandas top800 (tests/registro_base.py).
+REGISTRY = registro_sin_top800()
 
 LID = "top50-mcap@2026-11-27"
 SOURCE = "https://companiesmarketcap.com/"

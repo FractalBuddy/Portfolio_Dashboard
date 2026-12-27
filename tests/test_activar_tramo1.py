@@ -21,12 +21,14 @@ import pytest
 
 import feed_v2 as f2
 import feed_v2_common as c
+from registro_base import registro_sin_top800
 import sanity_check_v2 as sc
 from test_tramo1 import LID, RETIRADA, TRAMO1
 from v2_world import gen, install_world, jl
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-REGISTRY = ROOT / "registry.json"
+# REQUISITO CAMBIADO (top 800): se mira el registro sin las tandas top800 (tests/registro_base.py).
+REGISTRY = registro_sin_top800()
 
 # sha256 del registro de `main` d10ca79 (json canónico: claves ordenadas, sin espacios, UTF-8), con las 99 en `dormant`. Calculado con
 # `git show d10ca79:registry.json`.
