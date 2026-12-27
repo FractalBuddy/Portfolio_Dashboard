@@ -98,3 +98,45 @@ def test_un_corte_puntual_de_red_se_reintenta(monkeypatch):
     monkeypatch.setattr(k.urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(k.time, "sleep", lambda s: None)
     assert k.fetch_json("https://x/y") == {"ok": 1} and len(calls) == 3
+
+
+def stocks(quote, key="k", currency="USD", sym="AAPL"):
+    seen = []
+
+    def fetch(url, headers=None):
+        if url.endswith("/index.json"):
+            return {"symbols": [{"s": s, "kind": "yahoo", "status": "active", "currency": cur} for s, cur in ((sym, currency), ("^GSPC", "USD"), ("SAP.DE", "EUR"))]}
+        if "stlouisfed" in url:
+            return {"observations": [{"date": d, "value": "100"} for d in DAYS]}
+        if "finnhub" in url:
+            seen.append((url, headers))
+            return quote
+        return {"d": DAYS, "c": [100, 100, 100]}
+    lines = []
+    rc = k.run("https://x/v2", TODAY, "k", fetch=fetch, log=lines.append, finnhub_key=key, pause=lambda s: None)
+    return rc, "\n".join(lines), seen
+
+
+T23 = 1798059600          # 2026-12-23 21:00 UTC
+
+
+def test_acciones_de_eeuu_cuadran_y_la_clave_va_en_cabecera():
+    rc, out, seen = stocks({"c": 100.2, "pc": 99.9, "t": T23}, key="SECRETA123", sym="BRK-B")
+    assert rc == 0 and "Acciones de EE. UU. comparadas: 1 de 1" in out
+    assert seen == [("https://finnhub.io/api/v1/quote?symbol=BRK.B", {"X-Finnhub-Token": "SECRETA123"})] and "SECRETA123" not in out
+
+
+def test_dos_cierres_desviados_fallan_sin_publicar_precios_de_finnhub():
+    rc, out, _ = stocks({"c": 104.5678, "pc": 103.9876, "t": T23})
+    assert rc == 1 and "No cuadra: AAPL 2026-12-22: -3.8 %" in out and "104.5" not in out and "103.9" not in out
+
+
+def test_un_solo_cierre_desviado_o_sin_dato_no_falla():
+    assert stocks({"c": 103, "pc": 100, "t": T23})[0] == 0
+    rc, out, _ = stocks({"c": 0, "pc": 0, "t": 0})
+    assert rc == 0 and "sin dato en Finnhub: AAPL" in out
+
+
+def test_sin_clave_de_finnhub_solo_avisa():
+    rc, out, seen = stocks({}, key="")
+    assert rc == 0 and "sin FINNHUB_API_KEY" in out and not seen

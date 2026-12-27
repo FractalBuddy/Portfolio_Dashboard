@@ -346,7 +346,7 @@ curl -fsS -X POST \
 ## Picos falsos en divisas
 
 En los pares `=X`, un cierre que salta más de un 5 % y vuelve al nivel anterior al día siguiente se descarta (motivo `spike`). En acciones e índices el umbral sigue en el 50 %.
-El último cierre no se puede juzgar hasta que llega el siguiente. Para limpiar años ya cerrados hay que lanzar *Publish feed v2* una vez con **force** y **allow_regression**.
+El último cierre no se puede juzgar hasta que llega el siguiente. Para limpiar años ya cerrados hay que lanzar *Publish feed v2* una vez con **force**, **force_all** y **allow_regression**.
 
 ## Contraste diario con otras fuentes
 
@@ -354,6 +354,9 @@ El último cierre no se puede juzgar hasta que llega el siguiente. Para limpiar 
 Nasdaq 100, Nikkei y VIX con FRED. No cambia nada: si un cierre se desvía o va atrasado, el run sale en rojo con la línea `No cuadra: …`. Acciones y ETF no tienen contraste externo.
 
 Para no avisar por ruido, sale en rojo solo si un símbolo se desvía en 2 de sus últimos 5 cierres, si el desvío es enorme o si va más de 4 días atrasado. Un desvío suelto queda como aviso en el log.
+
+Las acciones y ETF de EE. UU. se comparan con Finnhub (último cierre y el anterior, tolerancia 1 %) si existe el secreto `FINNHUB_API_KEY` (cuenta gratuita,
+uso personal). El log es público, así que de Finnhub solo sale el porcentaje de desvío.
 
 ## Runbook: qué hacer cuando algo falla
 
