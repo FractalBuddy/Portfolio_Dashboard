@@ -850,7 +850,7 @@ def test_v2_el_cron_esta_gobernado_por_la_variable_y_el_workflow_viejo_no_cambia
     t = _v2_triggers()
     # REQUISITO CAMBIADO (AU01-F1, pieza 1): nuevo input `force` (salta la puerta de frescura).
     # REQUISITO CAMBIADO (AU01-F1, pieza 4): el cron pasa a ser respaldo del disparador externo (L-V 3 franjas, fin de semana 2), siempre en :47.
-    assert t["schedule"] == [{"cron": "47 7,13,21 * * 1-5"}, {"cron": "47 9,18 * * 0,6"}] and set(t["workflow_dispatch"]["inputs"]) == {"allow_regression", "force_all", "force"}
+    assert t["schedule"] == [{"cron": "47 7,13,17,21 * * 1-5"}, {"cron": "47 9,18 * * 0,6"}] and set(t["workflow_dispatch"]["inputs"]) == {"allow_regression", "force_all", "force"}
     old = load("update-data.yml")
     old_t = old.get("on", old.get(True))
     assert old_t["schedule"] == [{"cron": "17 6,11,15,21 * * *"}]                           # el cron viejo, intacto
