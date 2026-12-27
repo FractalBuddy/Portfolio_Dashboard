@@ -118,6 +118,9 @@ _SETTLE_EUROPE = (17, 0)
 _SETTLE_BY_SUFFIX = {".T": (7, 0), ".TW": (6, 0), ".KS": (7, 0), ".AX": (6, 30), ".SS": (7, 30), ".SZ": (7, 30), ".HK": (9, 0), ".NS": (10, 30), ".BO": (10, 30)}
 _SETTLE_BY_SUFFIX.update({s: _SETTLE_EUROPE for s in (".DE", ".F", ".PA", ".MC", ".AS", ".BR", ".LS", ".MI", ".VI", ".HE", ".IR", ".L", ".IL",
                                                        ".SW", ".CO", ".ST", ".OL", ".WA")})
+# Bolsas del Golfo que negocian de domingo a jueves (Arabia Saudí, Catar, Kuwait). Cierran antes de las 12:30 UTC.
+_SUN_THU = (".SR", ".QA", ".KW")
+_SETTLE_BY_SUFFIX.update({s: (13, 0) for s in _SUN_THU})
 _SETTLE_BY_CURRENCY = {"JPY": (7, 0), "TWD": (6, 0), "KRW": (7, 0), "AUD": (6, 30), "CNY": (7, 30), "HKD": (9, 0), "INR": (10, 30)}
 _SETTLE_BY_CURRENCY.update({x: _SETTLE_EUROPE for x in ("EUR", "GBP", "GBp", "CHF", "DKK", "SEK", "NOK", "PLN")})
 
@@ -134,10 +137,12 @@ def settle_time(entry):
 
 
 def last_settle(entry, now):
-    """Último cierre de sesión (datetime) no posterior a `now`, de lunes a viernes. Un festivo cuenta como sesión: solo cuesta una petición de más."""
+    """Último cierre de sesión (datetime) no posterior a `now`, de lunes a viernes (domingo a jueves en las bolsas de `_SUN_THU`). Un festivo cuenta como
+    sesión: solo cuesta una petición de más."""
     hour, minute = settle_time(entry)
+    rest = (4, 5) if entry["symbol"].endswith(_SUN_THU) else (5, 6)
     t = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    while t > now or t.weekday() >= 5:
+    while t > now or t.weekday() in rest:
         t -= timedelta(days=1)
     return t
 

@@ -21,7 +21,8 @@ def test_el_registro_real_esta_bajo_el_tope_y_por_encima_del_aviso():
     # REQUISITO CAMBIADO (ESCALA_V2, bloque 3): con el tope en 1.000, las 358 filas reales son el 36 %: YA NO pasan del aviso del 50 % (antes 90 % de 400).
     # El registro no cambia: se fija su tamaño exacto.
     # REQUISITO CAMBIADO (top 800, tanda 1): 358 -> 438 filas (80 `dormant`, docs/universo/TOP800_MCAP_2026-12-27.md).
-    assert n == 438 and n < c.HEADROOM_WARN_FRACTION * c.MAX_REGISTRY_SYMBOLS
+    # REQUISITO CAMBIADO (top 800, tanda 2): 518 filas, ya por encima del aviso del 50 %.
+    assert n == 518 and c.HEADROOM_WARN_FRACTION * c.MAX_REGISTRY_SYMBOLS < n < 0.8 * c.MAX_REGISTRY_SYMBOLS
 
 
 def test_el_aviso_del_50_por_ciento_salta_con_el_tamano_real_del_registro():
@@ -39,7 +40,7 @@ def test_el_aviso_del_50_por_ciento_salta_con_el_tamano_real_del_registro():
     # REQUISITO CAMBIADO (tramo 1, auditorias/FIXES_TRAMO1.md): +99 filas `dormant` (259 -> 358). Antes: "65 % (259 de 400)".
     # REQUISITO CAMBIADO (ESCALA_V2, bloque 3): tope 1.000. Antes: "MAX_REGISTRY_SYMBOLS 90 % (358 de 400)". Ahora el registro real NO avisa; el aviso
     # salta igual que antes desde el 50 % (500 filas) y el del 80 % desde 800 (tests/test_limites_escala_v2.py).
-    assert ctx.w == []
+    assert ctx.w and "MAX_REGISTRY_SYMBOLS 51 %" in ctx.w[0] or "MAX_REGISTRY_SYMBOLS 52 %" in ctx.w[0]     # REQUISITO CAMBIADO (top 800, tanda 2)
     ctx = Ctx()
     sc._check_headroom({}, 500, ctx)
     assert ctx.w and "MAX_REGISTRY_SYMBOLS 50 % (500 de 1000)" in ctx.w[0]
