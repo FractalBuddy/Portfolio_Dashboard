@@ -506,7 +506,7 @@ def test_D44_secretos_usados_solo_los_esperados_y_ninguno_en_run():
         used |= set(re.findall(r"secrets\.([A-Za-z0-9_]+)", txt))
     assert used == {"FRED_API_KEY", "HC_UPDATE_URL", "HC_SUPABASE_URL", "HC_UPDATE_V2_URL", "PERSONAL_FEED_TOKEN",
                     "HEALTHCHECK_PERSONAL_NAV_URL", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "PROBE_ISINS",
-                    "PRIVATE_DENYLIST"}      # REQUISITO CAMBIADO (R-01): + PRIVATE_DENYLIST, lista privada del dueño, solo en el paso de tests de ci.yml
+                    "PRIVATE_DENYLIST", "FINNHUB_API_KEY"}      # + FINNHUB_API_KEY (contrast.yml). REQUISITO CAMBIADO (R-01): + PRIVATE_DENYLIST, lista privada del dueño, solo en el paso de tests de ci.yml
     # + el check propio, el token de los datos propios, el latido opcional del job de NAV y (H4) URL y clave de Supabase como secreto con respaldo en variable y PROBE_ISINS (lista de ISIN de la sonda de fondos, solo en el workflow fund-probe)
 
 
