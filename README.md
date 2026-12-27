@@ -348,6 +348,8 @@ curl -fsS -X POST \
 `contrast.yml` (martes a sábado, 08:23 UTC, o a mano) compara lo publicado en `/v2/` con fuentes independientes de Yahoo: los pares de divisas con el BCE (vía Frankfurter) y los índices S&P 500, Dow, Nasdaq,
 Nasdaq 100, Nikkei y VIX con FRED. No cambia nada: si un cierre se desvía o va atrasado, el run sale en rojo con la línea `No cuadra: …`. Acciones y ETF no tienen contraste externo.
 
+Para no avisar por ruido, sale en rojo solo si un símbolo se desvía en 2 de sus últimos 5 cierres, si el desvío es enorme o si va más de 4 días atrasado. Un desvío suelto queda como aviso en el log.
+
 ## Runbook: qué hacer cuando algo falla
 
 Pasos de Supabase y de los ajustes del repo **sin verificar contra el SQL ni contra la configuración real** (no están en el repo): comprueba cada uno donde corresponda.
