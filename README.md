@@ -91,7 +91,7 @@ Contrato para el cliente (campos, ejemplos JSON reales, algoritmo de lectura, eq
 | `heartbeat` | ninguno | Healthchecks.io: ping normal, `/fail` si falla `fetch`, `publish` o el validador, y `/fail` con el motivo (`degraded: ...`) solo si se publicó con **más del 10 % de los símbolos activos sin publicar** o con **caída global de Yahoo** (429 sostenido o fallo de la mayoría a la vez). Un símbolo suelto sin publicar (`unit_mismatch`, `failed`, `suspect`...) es solo un `::warning::` en el log y el detalle queda en `health.json`. El secreto se limpia (espacios, tabuladores, `\r`, `\n`, comillas o acentos graves envolventes) y debe ser `https://hc-ping.com/...`; si no, `::warning::` sin el valor y no se llama a `curl`. Si el run sale por la puerta de frescura manda un **`/log`** informativo (`fresh-skip: ...`): ni OK ni `/fail`, no cambia el estado del check (el run que sí trabajó hace < 40 min ya mandó el suyo) |
 
 `concurrency` serializa los runs, todos los jobs tienen `timeout-minutes` y las acciones van fijadas por SHA. El reloj principal es un **disparador externo** (`workflow_dispatch` cada ~60 min en sesión) y el cron
-de GitHub es solo **respaldo**: `47 7,13,21 * * 1-5` y `47 9,18 * * 0,6` (minuto :47, media hora después del feed actual para no coincidir en la IP del runner; ver «Cadencia real»). Los jobs con secretos (y el
+de GitHub es solo **respaldo**: `47 7,13,17,21 * * 1-5` y `47 9,18 * * 0,6` (minuto :47, media hora después del feed actual para no coincidir en la IP del runner; ver «Cadencia real»). Los jobs con secretos (y el
 despliegue) solo corren sobre `refs/heads/main`. **El cron del workflow viejo no se ha tocado.** Los datos propios (NAV de iShares en Supabase) ya **no** se publican desde aquí: viven en `personal-nav.yml` (ver «Datos propios»).
 
 `scripts/feed_v2.py` reutiliza la lógica probada de `fetch_market_data.py` (ritmo y 429 de Yahoo con pausa y jitter, interruptor de racha de fallos, presupuesto de tiempo
@@ -290,7 +290,7 @@ y no avisa. Lo que dicen los `cron:` de los YAML es la **intención**, no una pr
 | Workflow | Cron de respaldo (UTC) | Antes de AU01-F1 | Observado antes (auditoría del 2-nov-2026, API de Actions; una muestra de una semana, no una garantía) |
 |---|---|---|---|
 | `update-data.yml` (v1, sin cambios) | 06:17, 11:17, 15:17, 21:17, todos los días | igual | ~2,9 al día; retraso mediano ~3 h 20 min (de 1 h a 5 h 14 min); el hueco de las 06:xx no se ejecutó nunca; el mayor hueco entre dos runs fue de 13 h 20 min |
-| `publish-feed-v2.yml` | L-V 07:47, 13:47, 21:47; sábado y domingo 09:47, 18:47 | 06:47, 11:47, 15:47, 21:47, todos los días | ~3 al día; retraso mediano ~3 h 15 min (de 1 h 18 min a 4 h 21 min) |
+| `publish-feed-v2.yml` | L-V 07:47, 13:47, 17:47, 21:47; sábado y domingo 09:47, 18:47 | 06:47, 11:47, 15:47, 21:47, todos los días | ~3 al día; retraso mediano ~3 h 15 min (de 1 h 18 min a 4 h 21 min) |
 | `personal-nav.yml` | L-V 07:23, 11:23, 16:23 | cada 30 min, L-V, 05:23-21:53 (34 pasadas) | el viernes 30-oct se ejecutaron **4** de 34 |
 | `personal-full.yml` | 06:38, 13:38, 21:38, todos los días | 06:38, 11:38, 15:38, 21:38, todos los días | sin medir (mismo mecanismo) |
 

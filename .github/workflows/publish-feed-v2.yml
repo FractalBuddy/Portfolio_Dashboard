@@ -12,9 +12,9 @@ name: Publish feed v2
 on:
   schedule:
     # Respaldo (UTC), minuto «feo» :47 (los cron en :00/:30 son los que más retrasa GitHub; update-data.yml va a :17):
-    #   L-V: 07:47 (mañana europea, con el cierre de ayer), 13:47 (tarde europea / apertura de EE. UU.) y 21:47 (tras el cierre de EE. UU.).
+    #   L-V: 07:47 (cierre de Asia), 13:47 (apertura de EE. UU.), 17:47 (cierre de Europa) y 21:47 (tras el cierre de EE. UU.).
     #   Sábado y domingo: 09:47 y 18:47 (cripto, noticias; las bolsas están cerradas).
-    - cron: '47 7,13,21 * * 1-5'
+    - cron: '47 7,13,17,21 * * 1-5'
     - cron: '47 9,18 * * 0,6'
   workflow_dispatch:
     inputs:

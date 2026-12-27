@@ -168,8 +168,8 @@ del registro real) y cambiada en `auditorias/FIXES_ESCALA_V2.md`. El registro si
 * **100 %**: error del validador o del registro: no se publica.
 
 **Excepción decidida por el dueño (27-12-2026)**: se amplía hasta las 800 mayores empresas por capitalización (~944 filas, por encima de la parada del 90 %),
-en tandas de 80 y revisando los runs reales entre tandas. El aviso «PARADA» del validador es esperado desde la fila 900. Antes de la 5ª tanda (~745 filas) se añaden
-ejecuciones diarias. Ver `docs/universo/TOP800_MCAP_2026-12-27.md`.
+en tandas de 80 y revisando los runs reales entre tandas. El aviso «PARADA» del validador es esperado desde la fila 900. Antes de la 5ª tanda (~745 filas) se añade una cuarta franja de lunes a viernes (17:47 UTC);
+para el largo plazo queda pendiente el disparador externo. Ver `docs/universo/TOP800_MCAP_2026-12-27.md`.
 
 **`index.json` y `health.json` por trozos** (`auditorias/FIXES_INDEX_HEALTH_TROZOS.md`): ya se publican los trozos, además de los enteros. Para pasar de ~1.300 filas
 faltan tres decisiones: que el cliente lea los trozos (contrato § 3), `MONOLITH_REQUIRED = False` y subir `MAX_REGISTRY_SYMBOLS`, `MAX_SITE_FILES` y `MAX_SITE_BYTES`.

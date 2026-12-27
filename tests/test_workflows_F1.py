@@ -17,7 +17,7 @@ MAIN = "github.ref == 'refs/heads/main'"
 
 # Tabla de respaldo (la misma que el informe auditorias/FIXES_AU01_F1.md). Minutos «feos»: ni :00 ni :30.
 EXPECTED_CRON = {
-    V2: ["47 7,13,21 * * 1-5", "47 9,18 * * 0,6"],      # L-V: mañana europea, tarde, tras el cierre de EE. UU.; fin de semana: cripto y noticias
+    V2: ["47 7,13,17,21 * * 1-5", "47 9,18 * * 0,6"],      # L-V: mañana europea, tarde, tras el cierre de EE. UU.; fin de semana: cripto y noticias
     PN: ["23 7,11,16 * * 1-5"],                         # solo laborables (la ficha no cambia en fin de semana); parada temprana en cada pasada
     PF: ["38 6,13,21 * * *"],                           # todos los días (crea el payload de un usuario nuevo también en fin de semana)
 }
@@ -94,7 +94,7 @@ def test_dias_laborables_y_fin_de_semana_segun_corresponda():
 def test_menos_pasadas_que_antes():
     def per_week(name):
         return sum(len(s) for s in slots_by_dow(crons(name)).values())
-    assert per_week(V2) == 3 * 5 + 2 * 2 < 4 * 7
+    assert per_week(V2) == 4 * 5 + 2 * 2 < 4 * 7             # REQUISITO CAMBIADO (top 800): 4.ª franja L-V, tras el cierre de Europa
     assert per_week(PN) == 3 * 5 < 34 * 5
     assert per_week(PF) == 3 * 7 < 4 * 7
 
