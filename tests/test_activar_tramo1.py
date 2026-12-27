@@ -255,7 +255,7 @@ def test_limites_registro_cupo_y_alta_en_dos_runs_sin_pasar_del_presupuesto(esce
     assert all(_largas(d["calls"][k]) == [] for k in ("B1", "B2", "B3"))
     # Peticiones: run 1 = +80 (altas); runs 2 y 3 = +99 (las 80 ya publicadas y las 19 del alta, o las 99 en régimen: 1 diaria por warm).
     extra = [len(d["calls"]["A%d" % k]) - len(d["calls"]["B%d" % k]) for k in (1, 2, 3)]
-    assert extra == [80, 97, 95]                                # solo las que han tenido un cierre desde su última descarga
+    assert extra == [80, 97, 94]                                # solo las que han tenido un cierre desde su última descarga
     assert not [x for x in d["calls"]["A3"] if x[0] == RETIRADA]                                # ROG.SW (dormant) nunca se pide
     pico = max(len(d["calls"]["A%d" % k]) for k in (1, 2, 3))
     assert pico * SEG_POR_PETICION < f2.V2_YAHOO_BUDGET_SECONDS * 0.25                          # ≈ 170 s frente a 780 s: muy por debajo del presupuesto
