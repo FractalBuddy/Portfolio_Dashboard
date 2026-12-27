@@ -18,7 +18,7 @@ jobs:
       contents: read
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - name: Check out scripts only
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,6 +31,7 @@ jobs:
       - name: Contraste con BCE y FRED
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
           OVERRIDE: ${{ vars.FEED_V2_BASE_URL }}
         run: |
           if [ -n "$OVERRIDE" ]; then
