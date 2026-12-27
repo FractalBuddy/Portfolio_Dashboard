@@ -551,17 +551,25 @@ def price_plausible(unit, price):
     return bool(rng) and finite(price) and rng[0] <= price <= rng[1]
 
 
-def spike_indices(closes):
+FX_SPIKE_UP, FX_SPIKE_DOWN, FX_NEIGHBOR_SPREAD = 1.05, 0.95, 1.025   # en divisas un 5 % que se deshace al día siguiente ya es un tick roto
+
+
+def is_fx(sym):
+    return sym.endswith("=X")
+
+
+def spike_indices(closes, fx=False):
     """Posiciones de los cierres que son un PICO AISLADO: saltan más de ±50 % respecto a su barra anterior y a la siguiente, que se parecen entre sí
     (la serie vuelve al nivel de antes). Una tendencia o un crash que se mantiene NO es un pico (la barra siguiente ya está en el nuevo nivel); tampoco
     dos barras malas seguidas, ni la primera o la última de la serie (sin vecino a un lado no se puede juzgar)."""
+    up, down, spread = (FX_SPIKE_UP, FX_SPIKE_DOWN, FX_NEIGHBOR_SPREAD) if fx else (SPIKE_UP, SPIKE_DOWN, NEIGHBOR_SPREAD)
     out = []
     for i in range(1, len(closes) - 1):
         p, x, q = closes[i - 1], closes[i], closes[i + 1]
         if not (finite(p) and finite(x) and finite(q) and p > 0 and x > 0 and q > 0):
             continue
         lo, hi = min(p, q), max(p, q)
-        if hi <= NEIGHBOR_SPREAD * lo and (x > SPIKE_UP * hi or x < SPIKE_DOWN * lo):
+        if hi <= spread * lo and (x > up * hi or x < down * lo):
             out.append(i)
     return out
 
