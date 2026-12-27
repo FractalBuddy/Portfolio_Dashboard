@@ -8,7 +8,8 @@ from registro_base import registro_sin_top800
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LID = "top800-mcap@2026-12-27"
 DIVISA = {".SS": "CNY", ".SZ": "CNY", ".HK": "HKD", ".T": "JPY", ".PA": "EUR", ".DE": "EUR", ".MI": "EUR", ".AS": "EUR", ".MC": "EUR", ".SW": "CHF",
-          ".L": "GBp", ".ST": "SEK", ".NS": "INR", ".SI": "SGD", ".TW": "TWD", ".SR": "SAR", ".AE": "AED", ".MX": "MXN"}
+          ".L": "GBp", ".ST": "SEK", ".NS": "INR", ".SI": "SGD", ".TW": "TWD", ".SR": "SAR", ".AE": "AED", ".AD": "AED", ".MX": "MXN",
+          ".AX": "AUD", ".BK": "THB", ".VN": "VND", ".KS": "KRW", ".BO": "INR"}
 
 
 def _nuevas():
@@ -17,7 +18,7 @@ def _nuevas():
 
 def test_filas_nuevas_coherentes():
     filas = _nuevas()
-    assert len(filas) == 80
+    assert len(filas) == 160
     for r in filas:
         sufijo = re.search(r"\.[A-Z]+$", r["symbol"])
         assert r["currency"] == (DIVISA[sufijo.group()] if sufijo else "USD"), r["symbol"]
