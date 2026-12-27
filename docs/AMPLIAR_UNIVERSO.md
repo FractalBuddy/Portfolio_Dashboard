@@ -82,6 +82,7 @@ https://companiesmarketcap.com/, consultada el 27-11-2026; ver `docs/universo/TO
 | 2026-12-27 (top 800, tanda 1) | 78 OK de 80; `IHC.AE` y `TAQA.AE` dan `EMPTY` | 78 | 2 (`dormant`) |
 | 2026-12-27 (top 800, tanda 2) | 79 OK de 80; `ADNOCGAS.AE`, `IHC.AD` y `TAQA.AD` dan `EMPTY` | 79 | 3 (`dormant`: Abu Dabi) |
 | 2026-12-27 (top 800, tanda 3) | 76 OK de 79; `CPG.L` en USD (`UNIT`); `FAB.AE` y `EAND.AE` `EMPTY` | 77 | 5 (`dormant`: Abu Dabi) |
+| 2026-12-27 (top 800, tanda 4) | 80 OK de 81; `KFH.KW` en `KWF` (`UNIT`) | 79 (`CTVA` no: ya no está entre las 800) | 7 (`dormant`) |
 
 ## 3. Qué pasa si un símbolo muere después
 
