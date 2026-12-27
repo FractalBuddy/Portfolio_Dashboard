@@ -12,6 +12,7 @@ yaml = pytest.importorskip("yaml")
 WF = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows"
 V2, PN, PF, V1 = "publish-feed-v2.yml", "personal-nav.yml", "personal-full.yml", "update-data.yml"
 NP, FP = "nav-probe.yml", "fund-probe.yml"                # diagnósticos manuales con secretos (revisión nov-2026, R-03)
+CT = "contrast.yml"
 MAIN = "github.ref == 'refs/heads/main'"
 
 # Tabla de respaldo (la misma que el informe auditorias/FIXES_AU01_F1.md). Minutos «feos»: ni :00 ni :30.
@@ -127,7 +128,7 @@ def _jobs_with_secrets(name):
     return [jn for jn, job in load(name)["jobs"].items() if "secrets." in json.dumps(job)]
 
 
-@pytest.mark.parametrize("name", [V2, PN, PF, NP, FP])
+@pytest.mark.parametrize("name", [V2, PN, PF, NP, FP, CT])
 def test_los_jobs_con_secretos_solo_corren_en_main(name):
     jobs = load(name)["jobs"]
     with_secrets = _jobs_with_secrets(name)
@@ -143,7 +144,7 @@ def test_todo_workflow_con_secretos_esta_en_la_lista_parametrizada():
     con = {p.name for p in WF.glob("*.yml") if _jobs_with_secrets(p.name)}
     # Fuera, a propósito y con nombre: update-data.yml (v1, decisión «no tocar v1», W-02); supabase-keepalive.yml (solo la clave publicable y su latido, sin
     # token; fuera del alcance de R-03); ci.yml (PRIVATE_DENYLIST, R-01: tiene que correr en cada PR; GitHub no pasa secretos a PR de forks).
-    assert con - {V1, "supabase-keepalive.yml", "ci.yml"} == {V2, PN, PF, NP, FP}
+    assert con - {V1, "supabase-keepalive.yml", "ci.yml"} == {V2, PN, PF, NP, FP, CT}
 
 
 def test_control_negativo_un_job_con_secretos_sin_condicion_de_main_falla(tmp_path, monkeypatch):

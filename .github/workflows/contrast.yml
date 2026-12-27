@@ -1,0 +1,42 @@
+name: Contraste del feed
+
+# Una vez al día compara lo publicado con fuentes independientes de Yahoo (BCE y FRED). Solo lee: si algo no cuadra el run sale en rojo y GitHub avisa.
+on:
+  schedule:
+    - cron: '23 8 * * 2-6'
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: contrast
+  cancel-in-progress: false
+
+jobs:
+  contrast:
+    permissions:
+      contents: read
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out scripts only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Contraste con BCE y FRED
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          OVERRIDE: ${{ vars.FEED_V2_BASE_URL }}
+        run: |
+          if [ -n "$OVERRIDE" ]; then
+            base="$OVERRIDE"
+          else
+            owner=$(printf '%s' "${GITHUB_REPOSITORY%%/*}" | tr 'A-Z' 'a-z')
+            base="https://${owner}.github.io/${GITHUB_REPOSITORY#*/}/v2"
+          fi
+          python3 -S scripts/contrast.py --base-url "$base"
