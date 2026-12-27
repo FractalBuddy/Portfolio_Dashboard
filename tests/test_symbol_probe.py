@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 import feed_v2_common as c
+from registro_base import registro_sin_top800
 import symbol_probe as sp
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -135,7 +136,7 @@ def test_seleccion_por_defecto_son_las_dormant_y_symbols_debe_estar_en_el_regist
     # `dormant`, ROG.SW `active`), exactamente F5_DORMANT, igual de estricto. «Nada que probar» sigue con todo activado.
     # REQUISITO CAMBIADO (tramo 1, auditorias/FIXES_TRAMO1.md): +99 filas `dormant` anotadas con «tramo1-mcap@2026-12-04». Se comprueba sin ellas
     # (antes, el registro entero); con ellas, la selección exacta (ROG.SW + las 99) la fija tests/test_tramo1.py.
-    real = [e for e in c.load_registry(ROOT / "registry.json") if "tramo1-mcap@2026-12-04" not in (e.get("lists") or {})]
+    real = [e for e in c.load_registry(registro_sin_top800()) if "tramo1-mcap@2026-12-04" not in (e.get("lists") or {})]
     assert [e["symbol"] for e in sp.select(real)] == ["ROG.SW"]
     sondeado = [dict(e, status="dormant") if e["symbol"] in F5_DORMANT else dict(e, status="active") if e["symbol"] == "ROG.SW" else e for e in real]
     assert {e["symbol"] for e in sp.select(sondeado)} == F5_DORMANT

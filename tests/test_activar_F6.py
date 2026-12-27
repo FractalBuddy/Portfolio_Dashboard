@@ -10,9 +10,11 @@ import pathlib
 from datetime import datetime, timezone
 
 import feed_v2_common as c
+from registro_base import registro_sin_top800
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-REGISTRY = ROOT / "registry.json"
+# REQUISITO CAMBIADO (top 800): se mira el registro sin las tandas top800 (tests/registro_base.py).
+REGISTRY = registro_sin_top800()
 
 # Las 10 de la sonda del 29-11 (todas `warm`; el tier no cambia).
 ACTIVADAS = ("ENPH", "ORSTED.CO", "GOOG", "ANT", "601939.SS", "RO.SW", "TCEHY", "688825.SS", "NVS", "AZN")
