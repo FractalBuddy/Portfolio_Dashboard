@@ -1,6 +1,7 @@
 """Feed v2, paso 2: generador (histórico incremental, niveles, símbolos muertos, divisa/unidad, cripto, macro, noticias, salud).
 Todo con datos sintéticos y Yahoo/CoinGecko/FRED simulados: ningún test sale a Internet."""
 import json
+import math
 import os
 import zlib
 from datetime import date, datetime, timedelta, timezone
@@ -501,7 +502,11 @@ def test_medicion_de_peticiones_y_tamano_con_el_registro_real(world, tmp_path, c
     # REQUISITO CAMBIADO (activación del tramo 1, auditorias/FIXES_ACTIVAR_TRAMO1.md): con las 99 filas nuevas activas hay 339 símbolos de Yahoo activos y el cupo
     # de 80 descargas largas por run exige 5 runs de alta (80+80+80+80+19), no 3 (antes: 240 activos = 3 × 80). Las aserciones no cambian: el cupo reparte el alta
     # (las dos primeras altas, 80 cada una), y los runs de «solo hot» siguen sin descargas largas y con ≤ 2 peticiones por símbolo hot.
-    for label, hours in (("alta 1", 0), ("alta 2", 1), ("alta 3", 1), ("alta 4", 1), ("alta 5", 1), ("solo hot (+6 h)", 6), ("hot + warm (+21 h)", 21), ("hot (+6 h)", 6)):
+    # REQUISITO CAMBIADO (top 800): el número de runs de alta sale del registro (antes, 5 fijos: valía hasta 400 símbolos de Yahoo activos).
+    activos = sum(e["status"] == "active" for e in yahoo)
+    altas = math.ceil(activos / f2.BACKFILL_MAX_PER_RUN)
+    plan = [("alta %d" % (i + 1), 1 if i else 0) for i in range(altas)] + [("solo hot (+6 h)", 6), ("hot + warm (+21 h)", 21), ("hot (+6 h)", 6)]
+    for label, hours in plan:
         t += timedelta(hours=hours)
         world.calls.clear()
         out, run = gen(tmp_path, label.replace(" ", "_").replace("+", "p").replace("(", "").replace(")", ""), prev=prev, now=t, registry=reg)
@@ -525,9 +530,10 @@ def test_medicion_de_peticiones_y_tamano_con_el_registro_real(world, tmp_path, c
                 mf["total_bytes"], gz, len(mf["files"]), os.path.getsize(os.path.join(prev, "v2", "manifest.json")), len(hot),
                 sum(e["tier"] == "warm" for e in yahoo), sum(e["tier"] == "cold" for e in yahoo)))
     assert rows[0][4] == f2.BACKFILL_MAX_PER_RUN and rows[1][4] == f2.BACKFILL_MAX_PER_RUN         # el cupo reparte el alta
-    assert rows[4][4] == sum(e["status"] == "active" for e in yahoo) - 4 * f2.BACKFILL_MAX_PER_RUN            # la última alta es el resto (19 con el tramo 1 activo)
-    assert rows[5][3] <= len(hot) and rows[5][4] == 0 and rows[7][3] <= len(hot)                        # intradía solo de hot; ninguna descarga larga
-    assert max(rows[5][1], rows[7][1]) <= len(yahoo) + len(hot)                                       # como mucho una diaria por símbolo (cierres pasados) + intradía hot
+    assert rows[altas - 1][4] == activos - (altas - 1) * f2.BACKFILL_MAX_PER_RUN                          # la última alta es el resto
+    hot1, hot2 = rows[altas], rows[altas + 2]
+    assert hot1[3] <= len(hot) and hot1[4] == 0 and hot2[3] <= len(hot)                                   # intradía solo de hot; ninguna descarga larga
+    assert max(hot1[1], hot2[1]) <= len(yahoo) + len(hot)                                       # como mucho una diaria por símbolo (cierres pasados) + intradía hot
     # REQUISITO CAMBIADO (universo top 50): las filas `dormant` (pendientes de la sonda) no se piden; «todos» = todos los ACTIVOS. Que las dormant
     # no tengan ficheros también se comprueba (si se pidieran, aquí se vería).
     assert all(jl(prev, "s/%s/latest.json" % e["symbol"]) for e in yahoo if e["status"] == "active")  # tras el alta, todos los activos publicados
