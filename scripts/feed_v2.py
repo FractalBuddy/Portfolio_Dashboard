@@ -533,7 +533,7 @@ class Run:
         merged = merge_bars(recent, new)
         # AU-06: picos aislados (un tick roto que vuelve al nivel anterior) y huecos de más de un año dentro de la serie. Un pico se descarta como una barra
         # con cierre <= 0 (se anota con motivo `spike` y cuenta para el tope de abajo); así no llega nunca a un año cerrado, que luego no se reescribe.
-        spikes = c.spike_indices([b["c"] for b in merged])
+        spikes = c.spike_indices([b["c"] for b in merged], fx=c.is_fx(sym))
         if spikes:
             for i in spikes:
                 dropped[merged[i]["d"]] = "spike"
@@ -557,7 +557,9 @@ class Run:
         self.dropped_now[sym] = {d: dropped.get(d) or (before_why.get(d) if before_why.get(d) in DROP_REASONS else "unknown") for d in dropped_all}
         if dropped:
             log("  ~ %s: %d barras descartadas en este run (cierre no finito o <= 0), %d en el histórico" % (sym, len(dropped), len(dropped_all)))
-        if len(dropped_all) > MAX_DROPPED_BARS or len(dropped_all) > MAX_DROPPED_FRACTION * (len(merged) + len(dropped_all)):
+        # En divisas los picos pequeños de Yahoo se repiten y ya están quitados: no cuentan para el tope fijo, solo para la fracción.
+        counted = [d for d in dropped_all if not (c.is_fx(sym) and self.dropped_now[sym][d] == "spike")]
+        if len(counted) > MAX_DROPPED_BARS or len(dropped_all) > MAX_DROPPED_FRACTION * (len(merged) + len(dropped_all)):
             log("  ! %s: %d barras descartadas de %d" % (sym, len(dropped_all), len(merged) + len(dropped_all)))
             return "fail", "suspect"
         by_year = {}
@@ -571,14 +573,21 @@ class Run:
         for y in by_year:
             if rewrite_all or y >= self.today.year or (y == self.today.year - 1 and grace) or (y in new_years and y not in years):
                 rewrite.add(y)
+        # Años cerrados ya publicados con un pico de divisa: solo se corrigen en un run con allow_regression (si no, la continuidad no publicaría nada).
+        scrubbed = self.scrub_closed_years(sym, years, merged) if self.allow_regression and c.is_fx(sym) and not rewrite_all else {}
+        for y, bars in scrubbed.items():
+            log("  ~ %s: año %d corregido (picos de divisa)" % (sym, y))
+            self.emit(c.year_path(sym, y), year_doc(sym, entry, y, bars))
         for y in sorted(by_year):
+            if y in scrubbed:
+                continue
             if y in rewrite:
                 self.emit(c.year_path(sym, y), year_doc(sym, entry, y, by_year[y]))
             elif not self.copy_prev(c.year_path(sym, y)):
                 self.emit(c.year_path(sym, y), year_doc(sym, entry, y, by_year[y]))
         if not rewrite_all:
             for y in years:                                                # años que este run no ha tocado
-                if y >= cutoff_year and y not in by_year:
+                if y >= cutoff_year and y not in by_year and y not in scrubbed:
                     self.copy_prev(c.year_path(sym, y))
         latest = self.make_latest(entry, merged)
         self.emit(c.latest_path(sym), latest)
@@ -586,6 +595,14 @@ class Run:
         if entry["tier"] == "hot":
             self.write_intraday(entry)
         return "ok", ""
+
+    def scrub_closed_years(self, sym, years, merged):
+        """{año cerrado: barras sin picos de divisa}, solo de los años publicados que cambian. Se juzga con la serie entera (vecinos de otro año)."""
+        old = {y: bars_from_year_doc(self.read_prev(c.year_path(sym, y)) or {}) for y in years
+               if self.today.year - c.HISTORY_YEARS + 1 <= y < self.today.year and not (y == self.today.year - 1 and self.today.month <= 2)}
+        full = merge_bars([b for bars in old.values() for b in bars], merged)
+        bad = {full[i]["d"] for i in c.spike_indices([b["c"] for b in full], fx=True)}
+        return {y: [b for b in bars if b["d"] not in bad] for y, bars in old.items() if any(b["d"] in bad for b in bars)}
 
     def make_latest(self, entry, bars):
         last, prev = bars[-1], bars[-2]

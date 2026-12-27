@@ -343,6 +343,11 @@ curl -fsS -X POST \
   este repo; rótalo (runbook).
 * `repository_dispatch` no está habilitado en ningún workflow; haría falta añadirlo si se prefiere ese evento.
 
+## Picos falsos en divisas
+
+En los pares `=X`, un cierre que salta más de un 5 % y vuelve al nivel anterior al día siguiente se descarta (motivo `spike`). En acciones e índices el umbral sigue en el 50 %.
+El último cierre no se puede juzgar hasta que llega el siguiente. Para limpiar años ya cerrados hay que lanzar *Publish feed v2* una vez con **force** y **allow_regression**.
+
 ## Contraste diario con otras fuentes
 
 `contrast.yml` (martes a sábado, 08:23 UTC, o a mano) compara lo publicado en `/v2/` con fuentes independientes de Yahoo: los pares de divisas con el BCE (vía Frankfurter) y los índices S&P 500, Dow, Nasdaq,
