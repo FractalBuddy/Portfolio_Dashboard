@@ -68,6 +68,8 @@ def test_el_registro_publico_no_lleva_nada_del_dueno(reg):
     # acciones de nicho del universo v1 (la tanda «Explore» fotónica y las dos últimas, small caps): fuera del registro público
     niche = {s for s, _ in fm.STOCKS[10:15] + fm.STOCKS[-2:]}
     in_reg = {r["symbol"] for r in reg}
+    # Decisión del dueño (27-12): una empresa que está entre las 800 mayores entra por tamaño, aunque estuviera en la lista de nicho.
+    niche -= {r["symbol"] for r in reg if any(k.startswith("top800-mcap@") for k in r.get("lists") or {})}
     assert niche and not (niche & in_reg)
     assert len(in_reg & {s for s, _ in fm.STOCKS}) < len(fm.STOCKS)      # el registro no es el universo v1 copiado
 
