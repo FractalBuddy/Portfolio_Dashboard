@@ -343,6 +343,11 @@ curl -fsS -X POST \
   este repo; rótalo (runbook).
 * `repository_dispatch` no está habilitado en ningún workflow; haría falta añadirlo si se prefiere ese evento.
 
+## Contraste diario con otras fuentes
+
+`contrast.yml` (martes a sábado, 08:23 UTC, o a mano) compara lo publicado en `/v2/` con fuentes independientes de Yahoo: los pares de divisas con el BCE (vía Frankfurter) y los índices S&P 500, Dow, Nasdaq,
+Nasdaq 100, Nikkei y VIX con FRED. No cambia nada: si un cierre se desvía o va atrasado, el run sale en rojo con la línea `No cuadra: …`. Acciones y ETF no tienen contraste externo.
+
 ## Runbook: qué hacer cuando algo falla
 
 Pasos de Supabase y de los ajustes del repo **sin verificar contra el SQL ni contra la configuración real** (no están en el repo): comprueba cada uno donde corresponda.
