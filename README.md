@@ -95,8 +95,8 @@ de GitHub es solo **respaldo**: `47 7,13,21 * * 1-5` y `47 9,18 * * 0,6` (minuto
 despliegue) solo corren sobre `refs/heads/main`. **El cron del workflow viejo no se ha tocado.** Los datos propios (NAV de iShares en Supabase) ya **no** se publican desde aquí: viven en `personal-nav.yml` (ver «Datos propios»).
 
 `scripts/feed_v2.py` reutiliza la lógica probada de `fetch_market_data.py` (ritmo y 429 de Yahoo con pausa y jitter, interruptor de racha de fallos, presupuesto de tiempo
-global de BE-12, FRED, CNN, alternative.me, CoinGecko, RSS) y añade: histórico incremental, niveles `hot` (en cada run: intervalo mínimo de **45 min**, pensado para runs cada ~60 min; con intradía de 5 min) / `warm` (~1 vez al día) /
-`cold` (~1 vez por semana), cupo de 80 descargas largas por run para repartir el alta de símbolos nuevos, detección de splits (si el pasado guardado difiere >2 % del que da
+global de BE-12, FRED, CNN, alternative.me, CoinGecko, RSS) y añade: histórico incremental, niveles `hot` (en cada run: intervalo mínimo de **45 min**, pensado para runs cada ~60 min; con intradía de 5 min) / `warm` y `cold` (una vez tras cada cierre de su mercado, solo sesiones cerradas) /
+cupo de 80 descargas largas por run para repartir el alta de símbolos nuevos, detección de splits (si el pasado guardado difiere >2 % del que da
 Yahoo ahora se baja la serie entera una vez), y estado por símbolo en `health.json`. Todo símbolo se valida con `^[A-Za-z0-9.^=\-]{1,15}$` (más: sin punto inicial ni `..`) y se
 codifica en URL siempre.
 

@@ -156,7 +156,7 @@ se sigue publicando **igual** mientras quepa; un cliente que solo lea ese no tie
       "path": "index/000.json",
       "n": 9,
       "bytes": 1293,
-      "sha256": "c4aa0c6de88d966a6e427ef5a8fb3778d5ad61822c0e194f7ffcc6363aa87427"
+      "sha256": "b2488d4c5f9d8758c4be7623b568bb3501b01e59d440c76eaae820257036dbde"
     }
   ]
 }
@@ -693,7 +693,7 @@ símbolos activos del registro o si Yahoo cae a nivel global.
   "generated_at": "2026-10-26T18:00:00Z",
   "run": {
     "duration_s": 0.0,
-    "yahoo_calls": 10,
+    "yahoo_calls": 11,
     "yahoo_requests": 0,
     "http_requests": {},
     "yahoo_rate_limited": 0,
@@ -705,8 +705,8 @@ símbolos activos del registro o si Yahoo cae a nivel global.
     }
   },
   "counts": {
-    "due": 5,
-    "updated": 5,
+    "due": 6,
+    "updated": 6,
     "failed": 0,
     "carried_stale": 0,
     "deferred": 0,
@@ -769,7 +769,7 @@ trozos no ahorran descargas: existen por el tope. El run siguiente lee su estado
   "generated_at": "2026-10-26T18:00:00Z",
   "run": {
     "duration_s": 0.0,
-    "yahoo_calls": 10,
+    "yahoo_calls": 11,
     "yahoo_requests": 0,
     "http_requests": {},
     "yahoo_rate_limited": 0,
@@ -781,8 +781,8 @@ trozos no ahorran descargas: existen por el tope. El run siguiente lee su estado
     }
   },
   "counts": {
-    "due": 5,
-    "updated": 5,
+    "due": 6,
+    "updated": 6,
     "failed": 0,
     "carried_stale": 0,
     "deferred": 0,
@@ -817,7 +817,7 @@ trozos no ahorran descargas: existen por el tope. El run siguiente lee su estado
       "path": "health/000.json",
       "n": 7,
       "bytes": 928,
-      "sha256": "7ba58edc5caf403a47a4c3c8f3632269f164567bc746a32652d4cd29aecec622"
+      "sha256": "1f00e7c457fc174c242cf01bc63356f40c616c5db4e07c52c5bcd01dd6ed8c92"
     }
   ]
 }
@@ -871,11 +871,11 @@ subirlo antes de que el registro pase de ~450 símbolos** (el contenido y la for
 {
   "schema": 2,
   "generated_at": "2026-10-26T18:00:00Z",
-  "total_bytes": 1826291,
+  "total_bytes": 1826356,
   "files": {
     "index.json": {
       "bytes": 1304,
-      "sha256": "9f84091ab01c4b47cb881e81a7973d58588c880fe916f693b4b82b9fdf2ea37f"
+      "sha256": "bb6dc46ca1269247c3d1fc15a046df8fcafee6e7e6952f4a3552bf45094579b8"
     },
     "s/SWDA.L/latest.json": {
       "bytes": 621,
@@ -911,11 +911,11 @@ Describe **los mismos ficheros de datos** que `manifest.json`, partidos en dos n
   "schema": 2,
   "manifest_format": 2,
   "generated_at": "2026-10-26T18:00:00Z",
-  "total_bytes": 1826291,
+  "total_bytes": 1826356,
   "files": {
     "index.json": {
       "bytes": 1304,
-      "sha256": "9f84091ab01c4b47cb881e81a7973d58588c880fe916f693b4b82b9fdf2ea37f"
+      "sha256": "bb6dc46ca1269247c3d1fc15a046df8fcafee6e7e6952f4a3552bf45094579b8"
     },
     "crypto/latest.json": {
       "bytes": 11107,
@@ -984,7 +984,7 @@ Describe **los mismos ficheros de datos** que `manifest.json`, partidos en dos n
 
 **Cómo usarlo (cliente nuevo):** cuando cambie `generated_at` de `index.json`, `GET manifest-root.json`; compara cada `symbols.<SYM>` con el que guardaste la vez anterior y pide
 `s/<SYM>/manifest.json` **solo** de los símbolos que sigues y cuya huella cambió (verifica bytes y sha256 contra la raíz); con el trozo, pide y verifica solo los ficheros que
-cambiaron. En un run normal cambian los trozos de los símbolos refrescados (los hot en cada run, los warm ~1 vez al día, los cold ~1 vez por semana); los años cerrados no
+cambiaron. En un run normal cambian los trozos de los símbolos refrescados (los hot en cada run, los warm y cold una vez tras cada cierre de su mercado); los años cerrados no
 mueven el trozo. Si `manifest-root.json` da 404 (sitio de antes de MANIFEST_ESCALA), usa `manifest.json`.
 
 **Compatibilidad y retirada:** el formato 2 es **aditivo**: `manifest.json` se sigue publicando igual, con su tope, mientras haga falta. Retirarlo (o dejar de listar en él los años

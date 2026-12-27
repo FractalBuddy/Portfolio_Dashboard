@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+from datetime import timedelta
 from urllib.parse import quote
 
 SCHEMA = 2
@@ -107,8 +108,40 @@ _NAME_BAD_RE = re.compile(r"[<>\x00-\x1f\x7f]")
 
 # Frecuencia mínima entre dos refrescos de un símbolo según su nivel. hot = en cada run (AU01-F1: el disparador externo lanza el workflow cada ~60 min en
 # sesión; 45 min deja 15 min de margen para el desfase de arranque entre dos runs y queda 5 min por encima de la puerta de frescura de 40 min),
-# warm = ~1 vez al día, cold = ~1 vez por semana.
+# warm y cold = una vez tras cada cierre de su mercado (ver `last_settle`); sus intervalos quedan solo como referencia de los validadores.
 TIER_MIN_INTERVAL_HOURS = {"hot": 0.75, "warm": 20, "cold": 6 * 24}
+# Cierres de sesión (UTC). Los símbolos que no son `hot` se piden UNA vez tras cada cierre de su mercado y solo publican sesiones cerradas: así el precio
+# de una barra diaria nunca es una foto a media sesión. Horas de invierno (las de verano son antes: sobra margen) y con unos 30 min de colchón.
+_SETTLE_FX_FUTURES = (22, 0)
+_SETTLE_DEFAULT = (21, 30)                     # América
+_SETTLE_EUROPE = (17, 0)
+_SETTLE_BY_SUFFIX = {".T": (7, 0), ".TW": (6, 0), ".KS": (7, 0), ".AX": (6, 30), ".SS": (7, 30), ".SZ": (7, 30), ".HK": (9, 0), ".NS": (10, 30), ".BO": (10, 30)}
+_SETTLE_BY_SUFFIX.update({s: _SETTLE_EUROPE for s in (".DE", ".F", ".PA", ".MC", ".AS", ".BR", ".LS", ".MI", ".VI", ".HE", ".IR", ".L", ".IL",
+                                                       ".SW", ".CO", ".ST", ".OL", ".WA")})
+_SETTLE_BY_CURRENCY = {"JPY": (7, 0), "TWD": (6, 0), "KRW": (7, 0), "AUD": (6, 30), "CNY": (7, 30), "HKD": (9, 0), "INR": (10, 30)}
+_SETTLE_BY_CURRENCY.update({x: _SETTLE_EUROPE for x in ("EUR", "GBP", "GBp", "CHF", "DKK", "SEK", "NOK", "PLN")})
+
+
+def settle_time(entry):
+    """(hora, minuto) UTC a partir de la cual la sesión del día de este símbolo está cerrada."""
+    sym = entry["symbol"]
+    if sym.endswith(("=X", "=F")):             # antes que la divisa: en los pares es la divisa cotizada, no el mercado
+        return _SETTLE_FX_FUTURES
+    dot = sym.rfind(".")
+    if dot > 0 and sym[dot:] in _SETTLE_BY_SUFFIX:
+        return _SETTLE_BY_SUFFIX[sym[dot:]]
+    return _SETTLE_BY_CURRENCY.get(entry.get("currency"), _SETTLE_DEFAULT)
+
+
+def last_settle(entry, now):
+    """Último cierre de sesión (datetime) no posterior a `now`, de lunes a viernes. Un festivo cuenta como sesión: solo cuesta una petición de más."""
+    hour, minute = settle_time(entry)
+    t = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    while t > now or t.weekday() >= 5:
+        t -= timedelta(days=1)
+    return t
+
+
 # Un símbolo `invalid`/`delisted` se reintenta como mucho una vez a la semana; `dormant` no se pide nunca.
 RETRY_INVALID_HOURS = 7 * 24
 FAIL_STREAK_INVALID = 5

@@ -64,13 +64,13 @@ def test_segundo_run_pide_solo_un_mes_y_no_reescribe_los_anos_cerrados(world, tm
     out2, run2 = gen(tmp_path, "s2", prev=out1, now=NOW + timedelta(hours=6))
     daily = [(s, p) for s, p, i in world.calls if i == "1d"]
     assert daily and all(p == "1mo" for _, p in daily)                         # histórico incremental: ~1 mes, no 10 años
-    assert {s for s, _ in daily} == {"^GSPC", "AAPL", "SWDA.L", "EURUSD=X", "GC=F"}      # warm (EIMI.L, USDJPY=X) no toca a las 6 h
+    assert {s for s, _ in daily} == {"^GSPC", "AAPL", "SWDA.L", "EURUSD=X", "GC=F", "EIMI.L"}      # EIMI.L (warm) entra: Londres ha cerrado entre medias; USDJPY=X no
     assert n1 > len(world.calls)
     assert jl(out2, "s/AAPL/latest.json")["as_of"] == "2026-10-27"
     assert len(jl(out2, "s/AAPL/d/2026.json")["d"]) == len(jl(out1, "s/AAPL/d/2026.json")["d"]) + 2   # lunes y martes
     for y in range(2017, 2026):                                                # años cerrados: mismos bytes
         assert sha(out1, "s/AAPL/d/%d.json" % y) == sha(out2, "s/AAPL/d/%d.json" % y)
-    assert sha(out1, "s/EIMI.L/d/2026.json") == sha(out2, "s/EIMI.L/d/2026.json")      # no tocaba: copia byte a byte
+    assert sha(out1, "s/USDJPY=X/d/2026.json") == sha(out2, "s/USDJPY=X/d/2026.json")      # no tocaba: copia byte a byte
     assert run2.yahoo_calls == len(world.calls)
 
 
@@ -526,8 +526,8 @@ def test_medicion_de_peticiones_y_tamano_con_el_registro_real(world, tmp_path, c
                 sum(e["tier"] == "warm" for e in yahoo), sum(e["tier"] == "cold" for e in yahoo)))
     assert rows[0][4] == f2.BACKFILL_MAX_PER_RUN and rows[1][4] == f2.BACKFILL_MAX_PER_RUN         # el cupo reparte el alta
     assert rows[4][4] == sum(e["status"] == "active" for e in yahoo) - 4 * f2.BACKFILL_MAX_PER_RUN            # la última alta es el resto (19 con el tramo 1 activo)
-    assert rows[5][1] <= 2 * len(hot) and rows[5][4] == 0                                          # run de solo hot: ≤ 2 peticiones por símbolo, ninguna larga
-    assert rows[7][1] <= 2 * len(hot)
+    assert rows[5][3] <= len(hot) and rows[5][4] == 0 and rows[7][3] <= len(hot)                        # intradía solo de hot; ninguna descarga larga
+    assert max(rows[5][1], rows[7][1]) <= len(yahoo) + len(hot)                                       # como mucho una diaria por símbolo (cierres pasados) + intradía hot
     # REQUISITO CAMBIADO (universo top 50): las filas `dormant` (pendientes de la sonda) no se piden; «todos» = todos los ACTIVOS. Que las dormant
     # no tengan ficheros también se comprueba (si se pidieran, aquí se vería).
     assert all(jl(prev, "s/%s/latest.json" % e["symbol"]) for e in yahoo if e["status"] == "active")  # tras el alta, todos los activos publicados

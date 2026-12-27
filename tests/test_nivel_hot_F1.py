@@ -35,9 +35,10 @@ def test_frontera_hot_44_no_46_si(minutes, due):
     assert run_with_last_ok(minutes) is due
 
 
-@pytest.mark.parametrize("minutes,due", [(46, False), (60, False), (19 * 60, False), (20 * 60, True)])
-def test_warm_sigue_en_20_h(minutes, due):
-    assert run_with_last_ok(minutes, tier="warm") is due
+@pytest.mark.parametrize("tier", ["warm", "cold"])
+@pytest.mark.parametrize("hours,due", [(1, False), (7 * 24, True)])
+def test_warm_y_cold_se_piden_tras_cada_cierre_no_por_horas(tier, hours, due):
+    assert run_with_last_ok(hours * 60, tier=tier) is due
 
 
 def _daily_calls(world):
@@ -103,7 +104,7 @@ def test_una_jornada_horaria_peticiones_por_run_acotadas_y_sin_tocar_el_limitado
         hot_calls = sum(1 for s, p, k in world.calls if s in hot)
         assert hot_calls <= 2 * len(hot) and all(p == "1mo" for s, p, k in world.calls if k == "1d" and s in hot)
         per_run.append(len(world.calls))
-    assert max(per_run) <= 2 * len(hot) + sum(e["tier"] == "warm" for e in reg if e["kind"] == "yahoo")
+    assert max(per_run) <= 2 * len(hot) + sum(e["tier"] != "hot" for e in reg if e["kind"] == "yahoo")
     if os.environ.get("V2_MEASURE"):
         print("\n  jornada horaria: %d runs, peticiones a Yahoo por run %s, total %d" % (len(per_run), per_run, sum(per_run)))
     # el limitador sigue intacto (valores de BE-08) y ninguna prueba lo da por roto

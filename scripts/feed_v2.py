@@ -10,7 +10,7 @@ alternative.me, CoinGecko, RSS):
   * Lee `registry.json` (lista pública y neutra de símbolos) y el estado del run anterior (`health.json` del sitio publicado).
   * HISTÓRICO INCREMENTAL: de cada símbolo pide solo ~1 mes de barras diarias (más si lleva tiempo sin actualizarse) y las fusiona por fecha con
     lo ya publicado. Un símbolo nuevo baja 10 años una sola vez (máx. BACKFILL_MAX_PER_RUN por run). Los años cerrados no se reescriben.
-  * NIVELES: hot en cada run (4 veces al día) y con intradía de 5 min, warm ~1 vez al día, cold ~1 vez a la semana.
+  * NIVELES: hot en cada run (4 veces al día) y con intradía de 5 min, warm y cold una vez tras cada cierre de su mercado, solo con sesiones cerradas.
   * SÍMBOLOS MUERTOS NO BLOQUEAN: un símbolo que falla conserva sus últimos datos marcados `stale`; tras FAIL_STREAK_INVALID fallos seguidos pasa a
     `invalid` (se reintenta una vez a la semana); uno congelado desde hace >45 días pasa a `delisted`. Si fallan casi todos a la vez (Yahoo caído)
     no se penaliza a nadie.
@@ -65,11 +65,6 @@ FAIL_CLASSES = ("empty", "http_error", "timeout", "parse", "unit", "suspect")   
 DROP_REASONS = ("close_missing", "close_not_finite", "close_le_0", "spike", "price_range", "unknown")  # motivo de una barra descartada; `unknown` = anotada antes de registrar el motivo
 DROPPED_KEEP = 50                  # fechas descartadas que se recuerdan por símbolo en health.json (el tope de arriba ya las corta mucho antes)
 INTRADAY_MAX_BARS = 800
-# Refresco warm escalonado (DISENO_ESCALA_V2 § 4.1), APAGADO: con WARM_STAGGER = False y sin la variable FEED_WARM_STAGGER=true, nada cambia. Encendido, cada
-# run refresca como mucho ceil(warm / WARM_STAGGER_RUNS_PER_DAY) de los warm que tocan, los más antiguos primero, en vez de todos en el primer run del día.
-WARM_STAGGER = False
-WARM_STAGGER_RUNS_PER_DAY = 8      # runs con trabajo al día que se esperan; si hay menos, un warm tarda más de un día en volver a tocar
-WARM_STAGGER_MAX_AGE_HOURS = 96    # un warm sin refrescar desde hace más entra aunque no quede cupo (cubre el fin de semana; el validador admite 6 días)
 V2_YAHOO_BUDGET_SECONDS = 13 * 60
 V2_HARD_BUDGET_SECONDS = 17 * 60   # BE-12: tope global del run (el job tiene más margen para descargar el sitio anterior y subir el artefacto)
 CRYPTO_TOP_N = 250
@@ -121,12 +116,6 @@ def parse_day(s):
     """Fecha (date) de los 10 primeros caracteres de `s`, o None. ESCALA_V2, bloque 2: memorizada (es una función pura de esos 10 caracteres y las mismas
     ~520 fechas se repiten en todos los símbolos; strptime era la mitad del CPU del build). `date` es inmutable: compartir el objeto no cambia nada."""
     return _parse_day_key(str(s)[:10])
-
-
-def warm_stagger_on():
-    """¿Refresco warm escalonado? La variable FEED_WARM_STAGGER manda si vale exactamente `true` o `false`; vacía u otra cosa, la constante."""
-    v = os.environ.get("FEED_WARM_STAGGER", "").strip().lower()
-    return v == "true" if v in ("true", "false") else WARM_STAGGER
 
 
 YAHOO_HTTP_KIND_RE = re.compile(r"^(?:chart:[a-z0-9]{1,12}|quoteSummary|timeseries|quote|search|otro)$")
@@ -248,6 +237,12 @@ def split_bars(df, today, unit=None):
 def bars_from_df(df, today):
     """Solo las barras de `split_bars` (ver allí qué se descarta)."""
     return split_bars(df, today)[0]
+
+
+def closed_bars(entry, bars, now):
+    """Sin la barra de una sesión que aún no ha cerrado: su «cierre» sería el precio de ese instante."""
+    last = c.last_settle(entry, now).date().isoformat()
+    return [b for b in bars if b["d"] <= last]
 
 
 def merge_bars(old, new):
@@ -459,28 +454,9 @@ class Run:
             return self.force_all or last_try is None or (self.now - last_try) >= timedelta(hours=c.RETRY_INVALID_HOURS)
         if self.force_all or last_ok is None:
             return True
-        return (self.now - last_ok) >= timedelta(hours=c.TIER_MIN_INTERVAL_HOURS[entry["tier"]])
-
-    def stagger_warm(self, due):
-        """Quita de `due` los warm que no caben en el cupo de este run (se quedan como los que no tocan: se conserva lo publicado, sin contarlos como
-        aplazados ni fallidos). Nunca recorta hot, cold, un alta (sin `last_ok`), un reintento semanal de `invalid`/`delisted` ni un warm con más de
-        WARM_STAGGER_MAX_AGE_HOURS; estos últimos gastan cupo. Orden: el que lleva más tiempo sin INTENTARSE (así uno que falla no acapara el cupo)."""
-        total = sum(1 for e in self.registry if e["kind"] == "yahoo" and e["tier"] == "warm" and self.status_of(e) == "active")
-        late, wait = 0, []
-        for i, e in enumerate(due):
-            st = self.prev_state.get(e["symbol"]) or {}
-            ok = parse_z(st.get("last_ok"))
-            if e["tier"] != "warm" or self.status_of(e) != "active" or ok is None:
-                continue
-            if self.now - ok > timedelta(hours=WARM_STAGGER_MAX_AGE_HOURS):
-                late += 1
-            else:
-                wait.append((max(ok, parse_z(st.get("last_try")) or ok), i, e["symbol"]))
-        quota = max(0, -(-total // WARM_STAGGER_RUNS_PER_DAY) - late)
-        out = {sym for _t, _i, sym in sorted(wait)[quota:]}
-        log("  warm escalonado: %d activos, %d tocaban, %d con más de %d h, %d esperan a otro run" % (
-            total, late + len(wait), late, WARM_STAGGER_MAX_AGE_HOURS, len(out)))
-        return [e for e in due if e["symbol"] not in out]
+        if entry["tier"] == "hot":
+            return (self.now - last_ok) >= timedelta(hours=c.TIER_MIN_INTERVAL_HOURS["hot"])
+        return last_ok < c.last_settle(entry, self.now)
 
     # -- Un símbolo ----------------------------------------------------------------------------------------------------------
     def update_symbol(self, entry):
@@ -517,6 +493,8 @@ class Run:
             log("  ! %s: %s" % (sym, why))
             return "fail", "unit"
         new, dropped = split_bars(df, self.today, entry["unit"])
+        if entry["tier"] != "hot":
+            new = closed_bars(entry, new, self.now)
         if len(new) < 2:
             return "fail", "empty"
         last_day = parse_day(new[-1]["d"])
@@ -541,6 +519,8 @@ class Run:
                 observed2 = df2.attrs.get("currency") if df2 is not None else None
                 why = check_unit(entry, observed2)
                 new2, dropped2 = split_bars(df2, self.today, entry["unit"]) if not why else ([], {})
+                if entry["tier"] != "hot":
+                    new2 = closed_bars(entry, new2, self.now)
                 if why:
                     self.unit_seen[sym] = unit_info(entry, observed2)
                     log("  ! %s: %s" % (sym, why))
@@ -698,8 +678,6 @@ class Run:
                 due.append(e)
         pos = {e["symbol"]: i for i, e in enumerate(entries)}
         due.sort(key=lambda e: (order[e["tier"]], pos[e["symbol"]]))
-        if warm_stagger_on() and not self.force_all:
-            due = self.stagger_warm(due)
         self.stats["due"] = len(due)
         results = {}
         for e in due:

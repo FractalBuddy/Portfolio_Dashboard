@@ -55,7 +55,7 @@ jobs:
           # Con un solo grupo en rojo, el paso falla, pero solo después de que acaben los tres.
           set -o pipefail
           a="tests/test_nivel_hot_F1.py tests/test_feed_v2.py tests/test_top50_F6.py tests/test_sanity_check_v2.py"
-          b="tests/test_activar_tramo1.py tests/test_activar_F6.py tests/test_warm_escalonado.py tests/test_impl2_crypto_history.py tests/test_fetch_fase1.py"
+          b="tests/test_activar_tramo1.py tests/test_activar_F6.py tests/test_impl2_crypto_history.py tests/test_fetch_fase1.py"
           resto="tests"
           for f in $a $b; do resto="$resto --ignore=$f"; done
           grupo() {
