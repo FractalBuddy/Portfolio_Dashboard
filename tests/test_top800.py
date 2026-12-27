@@ -21,7 +21,7 @@ def test_filas_nuevas_coherentes():
     assert len(filas) == 239
     for r in filas:
         sufijo = re.search(r"\.[A-Z]+$", r["symbol"])
-        assert r["currency"] == (DIVISA[sufijo.group()] if sufijo else "USD"), r["symbol"]
+        assert r["currency"] == ("USD" if r["symbol"] == "CPG.L" else DIVISA[sufijo.group()] if sufijo else "USD"), r["symbol"]   # Compass cotiza en USD en Londres desde abril de 2026
         assert (r["kind"], r["tier"], r["unit"]) == ("yahoo", "warm", "subunit" if r["currency"] == "GBp" else "currency"), r["symbol"]
         assert r["status"] in ("dormant", "active") and re.fullmatch("[A-Z]{2}", r["country"]), r["symbol"]
 

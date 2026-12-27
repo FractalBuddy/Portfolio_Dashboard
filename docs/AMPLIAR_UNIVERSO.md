@@ -81,6 +81,7 @@ https://companiesmarketcap.com/, consultada el 27-11-2026; ver `docs/universo/TO
 | 2026-12-14 (tramo 1) | «Symbol probe» lanzada a mano por el dueño sobre `main` d10ca79, `select: dormant`, `max_symbols: 100`: 100 símbolos, **99 `OK`** (nombre, bolsa, tipo `EQUITY` y divisa coherentes con el registro) y 1 `EMPTY` (`ROG.SW`, retirada, sigue `dormant`) | Las 99 de `tramo1-mcap@2026-12-04` (`warm`, tier sin cambios; solo cambia `status`). El registro queda en **358 filas, 357 activas** (339 de Yahoo y 18 cripto), a **42 filas del tope** de 400 (89,5 %: por encima del aviso del 80 %) | Alta en **2 runs** (cupo de 80 descargas largas: 80 + 19). **Un tramo 2 no cabe** sin decisión del dueño: hay que subir antes `MAX_REGISTRY_SYMBOLS` y `MAX_BYTES["manifest"]` (§ 5). `manifest.json` ≈ 71 % de su tope, +37 % de peticiones en el run diario (≈ 367), ≈ 170 s de 780 s. Lo que se publica cambia: 99 símbolos nuevos en el feed v2. Ver `auditorias/FIXES_ACTIVAR_TRAMO1.md` |
 | 2026-12-27 (top 800, tanda 1) | 78 OK de 80; `IHC.AE` y `TAQA.AE` dan `EMPTY` | 78 | 2 (`dormant`) |
 | 2026-12-27 (top 800, tanda 2) | 79 OK de 80; `ADNOCGAS.AE`, `IHC.AD` y `TAQA.AD` dan `EMPTY` | 79 | 3 (`dormant`: Abu Dabi) |
+| 2026-12-27 (top 800, tanda 3) | 76 OK de 79; `CPG.L` en USD (`UNIT`); `FAB.AE` y `EAND.AE` `EMPTY` | 77 | 5 (`dormant`: Abu Dabi) |
 
 ## 3. Qué pasa si un símbolo muere después
 
