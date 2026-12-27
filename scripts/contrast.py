@@ -7,12 +7,14 @@ FRED_API_KEY). No publica ni cambia nada: sale con 1 (workflow en rojo, GitHub a
 
 Se comparan los últimos COMPARE_BARS cierres con fecha común. Las tolerancias cazan errores gruesos (unidad, par invertido, dato de otra serie o de
 otro día), no diferencias de hora: el BCE fija a las 14:15 CET y Yahoo cierra la divisa por la noche.
+Para no avisar por ruido, falla solo si un símbolo se desvía en 2 de esos 5 cierres, si el desvío es enorme o si va atrasado.
 Solo biblioteca estándar. Los mensajes de error nunca incluyen URLs (la de FRED lleva la clave).
 """
 import argparse
 import json
 import os
 import sys
+import time
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
@@ -20,6 +22,9 @@ from datetime import date, datetime, timedelta, timezone
 import feed_v2_common as c
 
 COMPARE_BARS = 5
+MIN_DEVIATIONS = 2               # un único cierre desviado es casi siempre ruido (hora de fijación, dato suelto): avisa, no falla
+GROSS_FACTOR = 10                # salvo desvío enorme (10 veces la tolerancia: unidad o par equivocado), que falla a la primera
+FETCH_TRIES, FETCH_WAIT = 3, 10  # un corte de red puntual no debe acabar en correo
 MAX_LAG_DAYS = 4                 # la referencia tiene cierres más de 4 días posteriores al último del feed: atrasado (un puente largo cabe)
 LOOKBACK_DAYS = 30
 FX_TOLERANCE = 0.025
@@ -30,24 +35,32 @@ MAX_BYTES = 2_000_000
 
 def fetch_json(url):
     req = urllib.request.Request(url, headers={"User-Agent": "portfolio-feed-contrast"})
-    with urllib.request.urlopen(req, timeout=30) as res:
-        return json.loads(res.read(MAX_BYTES))
+    for attempt in range(1, FETCH_TRIES + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as res:
+                return json.loads(res.read(MAX_BYTES))
+        except (OSError, ValueError):                       # red, HTTP o respuesta cortada
+            if attempt == FETCH_TRIES:
+                raise
+            time.sleep(FETCH_WAIT)
 
 
 def compare(feed, ref, tolerance):
-    """feed y ref: {fecha ISO: cierre}. -> (nº de fechas comparadas, lista de problemas)."""
+    """feed y ref: {fecha ISO: cierre}. -> (nº de fechas comparadas, problemas que fallan, desvíos sueltos que solo avisan)."""
     if not feed or not ref:
-        return 0, []
-    out = []
+        return 0, [], []
+    off, gross = [], False
     common = sorted(set(feed) & set(ref))[-COMPARE_BARS:]
     for d in common:
         diff = feed[d] / ref[d] - 1
         if abs(diff) > tolerance:
-            out.append("%s: feed %g, referencia %g (%+.1f %%)" % (d, feed[d], ref[d], diff * 100))
+            off.append("%s: feed %g, referencia %g (%+.1f %%)" % (d, feed[d], ref[d], diff * 100))
+            gross = gross or abs(diff) > tolerance * GROSS_FACTOR
+    bad, loose = (off, []) if gross or len(off) >= MIN_DEVIATIONS else ([], off)
     lag = (date.fromisoformat(max(ref)) - date.fromisoformat(max(feed))).days
     if lag > MAX_LAG_DAYS:
-        out.append("atrasado: último cierre %s, la referencia llega a %s" % (max(feed), max(ref)))
-    return len(common), out
+        bad = bad + ["atrasado: último cierre %s, la referencia llega a %s" % (max(feed), max(ref))]
+    return len(common), bad, loose
 
 
 def feed_closes(base, sym, today, fetch):
@@ -102,18 +115,21 @@ def run(base, today, fred_key, fetch=fetch_json, log=print):
                 refs[sym] = (fred_closes(series, start, fred_key, fetch), tolerance)
             except Exception as exc:                        # noqa: BLE001
                 unavailable.append("FRED %s (%s)" % (series, type(exc).__name__))
-    checked, bad = 0, []
+    checked, bad, loose = 0, [], []
     for sym, (ref, tolerance) in sorted(refs.items()):
-        n, problems = compare(feed_closes(base, sym, today, fetch), ref, tolerance)
+        n, problems, single = compare(feed_closes(base, sym, today, fetch), ref, tolerance)
         if not n:
             unavailable.append("%s (sin fechas comunes)" % sym)
         checked += bool(n)
         bad += ["%s %s" % (sym, p) for p in problems]
+        loose += ["%s %s" % (sym, p) for p in single]
     for item in unavailable:
         log("::warning::Sin contrastar: %s" % item)
+    for item in loose:
+        log("::warning::Desvío suelto (no falla): %s" % item)
     for item in bad:
         log("::error::No cuadra: %s" % item)
-    log("Contraste: %d símbolos comparados, %d problemas, %d avisos" % (checked, len(bad), len(unavailable)))
+    log("Contraste: %d símbolos comparados, %d problemas, %d avisos" % (checked, len(bad), len(unavailable) + len(loose)))
     return 1 if bad or not checked else 0       # no comparar nada también es un fallo: un contraste mudo no sirve
 
 
