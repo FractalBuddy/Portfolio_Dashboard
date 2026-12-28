@@ -314,3 +314,11 @@ def test_validador_rechaza_p_json_demasiado_grande(site):
     from test_sanity_check_v2 import pack
     pack(site)
     assert any("p.json pesa" in e for e in errs_of(site))
+
+
+def test_no_publica_cifras_de_relleno_ni_un_per_futuro_roto():
+    prof = {"gross_margin": 0.0, "operating_margin": 0.0, "profit_margin": 12.0, "pe_forward": 1242.0, "beta": 1.0}
+    info = {"quoteType": "EQUITY", "currency": "JPY", "financialCurrency": "JPY", "trailingEps": 188.0, "forwardEps": 2.33}
+    doc = pf.build_doc("9433.T", prof, info, date(2026, 12, 29), "JPY")
+    assert doc["profile"] == {"profit_margin": 12.0, "beta": 1.0}
+    assert doc["per_share"] == {"trailingEps": 188.0, "currency": "JPY"}

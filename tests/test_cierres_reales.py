@@ -21,7 +21,7 @@ def mk(sym, currency="USD", tier="warm"):
 @pytest.mark.parametrize("sym,currency,expected", [
     ("AAPL", "USD", (21, 30)), ("^BVSP", "BRL", (21, 30)), ("SAP.DE", "EUR", (17, 0)), ("EQQQ.L", "GBp", (17, 0)), ("^GDAXI", "EUR", (17, 0)),
     ("9984.T", "JPY", (7, 0)), ("^N225", "JPY", (7, 0)), ("9988.HK", "HKD", (9, 0)), ("RELIANCE.NS", "INR", (10, 30)),
-    ("USDJPY=X", "JPY", (22, 0)), ("CL=F", "USD", (22, 0)),
+    ("USDJPY=X", "JPY", (22, 0)), ("D05.SI", "SGD", (9, 30)), ("ASELS.IS", "TRY", (15, 45)), ("EMAAR.AE", "AED", (11, 30)), ("CL=F", "USD", (22, 0)),
 ])
 def test_hora_de_cierre(sym, currency, expected):
     assert c.settle_time(mk(sym, currency)) == expected
