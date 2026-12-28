@@ -685,6 +685,9 @@ reintentan en cada run. **Solo aparecen si hay alguno**; un cliente que no los c
 Una cripto del registro que no aparece en el lote de CoinGecko figura en `symbols` como `{"status": "dormant", "reason": "not_listed", ...}`; no bloquea nada.
 Qué se avisa a Healthchecks lo decide el validador, no este fichero: un símbolo suelto sin publicar es solo un aviso en el log; se avisa si quedan sin publicar más del 10 % de los
 símbolos activos del registro o si Yahoo cae a nivel global.
+También se avisa si más del 2 % de los símbolos activos publicados lleva datos de hace más de 6 días (12 en las bolsas con cierres largos: `.SS`, `.SZ`, `.TW`, `.TWO`, `.VN`, `.SR`, `.QA`,
+`.KW`) y, **una sola vez**, cuando un símbolo pasa a `invalid` o `delisted`: `problems.newly_broken` (`{símbolo: estado}`, opcional, solo en el run de la transición) y `symbols.<SYM>.alerted`
+(fecha de la última transición; antes de 30 días no se repite). Un símbolo aplazado cuya barra pasa de 7 días se publica con `stale`.
 
 <!-- ejemplo:health -->
 ```json

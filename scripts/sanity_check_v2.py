@@ -344,11 +344,13 @@ HEALTH_SPEC = obj({
                      "invalid_files": mapping(re.compile(r"^(?:s|crypto/h)/[A-Za-z0-9._^=/\-]{1,100}\.json$"), enum("restored", "excluded"), 40),
                      # Splits: aditivos y opcionales. held: símbolo retenido en lo publicado -> regla que incumplía; splits: [[fecha, ratio]] aplicados
                      "held": mapping(c.SYMBOL_RE, enum(*HELD_REASONS), 40),
+                     # aditivo y opcional: símbolos que pasan a invalid/delisted en ESTE run
+                     "newly_broken": mapping(c.SYMBOL_RE, enum("invalid", "delisted"), 40),
                      "splits": mapping(c.SYMBOL_RE, lambda v, ctx: None if sp.valid(v) else "no es una lista [[fecha, ratio]]", c.MAX_REGISTRY_SYMBOLS)},
                     required=set(_PROBLEMS)),
     "symbols": mapping(c.SYMBOL_RE, obj({"status": enum("active", "dormant", "invalid", "delisted"), "reason": enum("not_listed"), "fail_streak": integer(0, 1000),
                                           "last_ok": stamp, "last_try": stamp, "tier": enum(*c.TIERS), "dropped": seq(day(), 50),
-                                          "dropped_why": mapping(_DATE_RE, enum(*DROP_REASONS), 50)},
+                                          "dropped_why": mapping(_DATE_RE, enum(*DROP_REASONS), 50), "alerted": day()},
                                          required={"status", "fail_streak", "tier"}),
                        c.MAX_REGISTRY_SYMBOLS)},
     required={"schema", "generated_at", "run", "counts", "problems", "symbols"})
@@ -1120,11 +1122,17 @@ def _health_alerts(h, ctx, latest_new=None):
     # no cuentan: su aviso es el de la transición (una vez), y uno roto para siempre no puede dejar el check en rojo.
     pub = [s for s in active if ctx.reg[s]["kind"] == "yahoo" and s in latest_new
            and (syms.get(s) or {}).get("status") not in ("invalid", "delisted")]
-    old = sorted(s for s in pub if (ctx.today - _parse_day(latest_new[s]["as_of"])).days
+    old = sorted(s for s in pub if latest_new[s].get("as_of") and (ctx.today - _parse_day(latest_new[s]["as_of"])).days
                  > (OLD_DATA_DAYS_LONG if s.endswith(LONG_HOLIDAY_SUFFIXES) else OLD_DATA_DAYS))
     if len(old) > OLD_DATA_ALERT_FRACTION * len(pub):
         ctx.warn("%d de %d símbolos activos publicados con datos de hace más de %d días: %s" % (
             len(old), len(pub), OLD_DATA_DAYS, ", ".join(old[:8])), alert=True)
+
+    # (v) un símbolo se acaba de romper del todo: una vez, en la transición
+    broken = problems.get("newly_broken") if isinstance(problems.get("newly_broken"), dict) else {}
+    if broken:
+        ctx.warn("%d símbolos pasan a no válidos en este run (aviso único): %s" % (
+            len(broken), ", ".join("%s (%s)" % (s, w) for s, w in sorted(broken.items())[:8])), alert=True)
 
     # el resto: solo ::warning::
     if unit:

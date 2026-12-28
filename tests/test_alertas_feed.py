@@ -57,3 +57,35 @@ def test_aplazados_se_marcan_stale_y_alertan(world, tmp_path, monkeypatch):
     lat = jl(b, "s/GC=F/latest.json")
     assert lat["stale"] is True and lat["stale_since"] == lat["as_of"]
     assert any("datos de hace" in w and "GC=F" in w for w in alerts(b, a, now))
+
+
+# ---------------------------------------------------------------------------------------------------------------- transición a invalid/delisted
+def test_simbolo_roto_alerta_una_sola_vez_y_el_que_va_y_viene_no_repite(world, tmp_path):
+    prev, _ = gen(tmp_path, "r0")
+    day = 0
+
+    def step(broken, days=1):
+        nonlocal prev, day
+        day += days
+        now = NOW + timedelta(days=day)
+        world.end = END + timedelta(days=day)
+        world.fail = {"GC=F"} if broken else set()
+        out, _run = gen(tmp_path, "r%d" % day, prev=prev, now=now)
+        hit = [w for w in alerts(out, prev, now) if "pasan a no válidos" in w]
+        prev = out
+        return hit, jl(out, "health.json")["symbols"]["GC=F"]["status"]
+
+    def break_it():
+        got = [step(True) for _ in range(5)]
+        assert got[-1][1] == "invalid" and all(not h for h, _s in got[:-1])
+        return got[-1][0]
+
+    first = break_it()
+    assert len(first) == 1 and "GC=F" in first[0]
+    assert step(True, 8) == ([], "invalid") and step(True, 8) == ([], "invalid")      # reintento semanal que sigue fallando: nada más
+    assert step(False, 40) == ([], "active")
+    assert break_it()                                             # más de 30 días desde la primera: avería nueva, se avisa
+    assert step(False, 8) == ([], "active")
+    assert break_it() == []                                       # recae a los pocos días: va y viene, no repite
+    assert step(False, 60) == ([], "active")
+    assert len(break_it()) == 1
