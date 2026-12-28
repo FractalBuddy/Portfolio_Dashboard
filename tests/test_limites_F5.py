@@ -22,8 +22,8 @@ def test_el_registro_real_esta_bajo_el_tope_y_por_encima_del_aviso():
     # El registro no cambia: se fija su tamaño exacto.
     # REQUISITO CAMBIADO (top 800, tanda 1): 358 -> 438 filas (80 `dormant`, docs/universo/TOP800_MCAP_2026-12-27.md).
     # REQUISITO CAMBIADO (top 800, tanda 2): 757 filas, ya por encima del aviso del 50 %.
-    # REQUISITO CAMBIADO (top 800, tanda 6): 837 filas, por encima del segundo aviso (80 %) y aún bajo la parada del 90 % (decisión del dueño, 27-12).
-    assert n == 837 and c.HEADROOM_ALERT_FRACTION * c.MAX_REGISTRY_SYMBOLS < n < c.HEADROOM_STOP_FRACTION * c.MAX_REGISTRY_SYMBOLS
+    # REQUISITO CAMBIADO (top 800, tanda 7): 917 filas, ya pasada la parada del 90 % (aceptado por el dueño el 27-12; solo avisa). El tope duro sigue en 1.000.
+    assert n == 917 and c.HEADROOM_STOP_FRACTION * c.MAX_REGISTRY_SYMBOLS < n <= c.MAX_REGISTRY_SYMBOLS
 
 
 def test_el_aviso_del_50_por_ciento_salta_con_el_tamano_real_del_registro():
