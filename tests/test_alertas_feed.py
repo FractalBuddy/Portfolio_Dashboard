@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 import feed_v2 as f2
+import feed_v2_common as c
 import sanity_check_v2 as sc
 from v2_world import END, NOW, REG, gen, install_world, jl, mk
 
@@ -155,3 +156,21 @@ def test_publish_falla_si_site_lleva_algo_mas_que_v2(tmp_path, extra, ok):
             (site / extra).write_text("x")
     r = subprocess.run(["bash", "-eo", "pipefail", "-c", steps[i]["run"]], cwd=tmp_path, capture_output=True, text=True)
     assert (r.returncode == 0) is ok, r.stdout + r.stderr
+
+
+# ---------------------------------------------------------------------------------------------------------------- tope de health.json
+def test_health_json_con_muchas_barras_sin_cierre_no_pasa_de_su_tope(tmp_path):
+    n = c.MAX_REGISTRY_SYMBOLS
+    reg = [mk("SYM%04d.XX" % i) for i in range(n)]
+    run = f2.Run(reg, str(tmp_path / "v2"), None, now=NOW)
+    days = ["2026-10-19", "2026-10-20", "2026-10-21"]
+    run.state = {e["symbol"]: {"status": "active", "fail_streak": 0, "tier": "warm", "last_ok": "2026-10-26T12:00:00Z", "last_try": "2026-10-26T12:00:00Z",
+                               "dropped": days, "dropped_why": {d: "close_missing" for d in days}} for e in reg}
+    assert len(c.dumps({"symbols": run.state})) > c.MAX_BYTES["health"]          # con motivos no cabría
+    run.build_health(1.0, {})
+    h = jl(tmp_path, "health.json")
+    assert (tmp_path / "v2" / "health.json").stat().st_size <= c.MAX_BYTES["health"]
+    st = h["symbols"]["SYM0000.XX"]
+    assert st["dropped"] == days and "dropped_why" not in st
+    assert h["problems"]["dropped_bars"]["SYM0000.XX"]["reasons"] == {d: "close_missing" for d in days}
+    assert sc.HEALTH_SPEC(h, sc.Ctx(reg, NOW.date())) is None

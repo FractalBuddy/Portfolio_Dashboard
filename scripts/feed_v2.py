@@ -1221,6 +1221,11 @@ class Run:
             doc["run"]["yahoo_http"] = yh
         if self.crypto_history is not None:                                    # IMPL2: aditivo, clave nueva al final
             doc["crypto_history"] = self.crypto_history
+        if len(c.dumps(doc)) > c.MAX_BYTES["health"]:
+            # Muchas barras sin cierre a la vez: pasarse del tope dejaría TODO el feed sin publicar. Se sacrifica el motivo por símbolo (las fechas se
+            # quedan y `problems.dropped_bars` conserva los motivos de este run).
+            doc["symbols"] = {s: {k: v for k, v in st.items() if k != "dropped_why"} for s, st in self.state.items()}
+            log("  ! health.json no cabe en su tope: se publica sin dropped_why por símbolo")
         self.emit_split("health", doc)
 
     def _digest(self, rel):

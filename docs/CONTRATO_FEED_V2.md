@@ -63,7 +63,7 @@ todavía, así que el umbral de ~14 h sigue vigente. Detalle en el README, «Cad
 * **Sin precios <= 0**: ninguna serie diaria lleva `o`, `h`, `l` ni `c` no finitos o <= 0 (el WTI, `CL=F`, cerró en negativo el 2020-04-20). El generador
   **descarta la barra solo si su cierre** es no finito o <= 0 (la serie tiene un hueco en esa fecha) y la **anota** en `health.json` con su motivo:
   `problems.dropped_bars` (`{símbolo: {n, dates, reasons}}`, acumulado de todo el histórico; `reasons` = `{fecha: motivo}` de las `dates` listadas) y
-  `symbols.<SYM>.dropped` / `symbols.<SYM>.dropped_why`. Motivos (clase cerrada): `close_missing` (cierre vacío o ausente), `close_not_finite` (infinito o no numérico),
+  `symbols.<SYM>.dropped` / `symbols.<SYM>.dropped_why` (si `health.json` no cabe en su tope se publica sin `dropped_why`). Motivos (clase cerrada): `close_missing` (cierre vacío o ausente), `close_not_finite` (infinito o no numérico),
   `close_le_0` (cero o negativo), `spike` (pico aislado, ver abajo), `price_range` (cierre fuera del rango plausible de su `unit`) y `unknown` (anotada por una versión anterior que no guardaba el motivo). Una barra con `open`/`high`/`low` no finito o <= 0 **pero cierre
   válido** (el 2020-04-21 el WTI cerró en +10,01 $ con mínimo de -40,32) **no se descarta**: ese campo se sustituye por el cierre y el rango `l..h` se recalcula con los
   valores válidos. Si un símbolo pierde **más de 3 barras o más del 1 %** de las suyas, sus datos se consideran sospechosos y **no se publica** (`problems.suspect`,
