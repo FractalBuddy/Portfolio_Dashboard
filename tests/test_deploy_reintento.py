@@ -26,6 +26,8 @@ UPLOAD = "actions/upload-pages-artifact"
 GATE_NAME = "Decide deploy retry"
 RETRY_NAME = "Deploy to GitHub Pages (retry)"
 START_NAME = "Mark deploy start"
+# REQUISITO CAMBIADO (alertas-feed): publish gana el paso que exige que site/ solo lleve v2 (probado en tests/test_alertas_feed.py); el resto, idéntico.
+ONLY_V2_NAME = "Refuse anything outside site/v2"
 FAST_FAIL_S = 120          # un fallo del 1.er deploy más tarde que esto ya no es el fallo rápido de metadatos/API (el deploy llegó a crear y sondear)
 WAIT_S = 30                # espera corta antes del reintento
 
@@ -71,7 +73,7 @@ def problemas(wf):
         out.append("debe haber exactamente DOS pasos de deploy (intento + un reintento); hay %d" % len(deps))
         return out
     d1, d2 = steps[deps[0]], steps[deps[1]]
-    if _sha([s for s in steps[:deps[0]] if s.get("name") != START_NAME]) != PRE_DEPLOY_SHA:
+    if _sha([s for s in steps[:deps[0]] if s.get("name") not in (START_NAME, ONLY_V2_NAME)]) != PRE_DEPLOY_SHA:
         out.append("los pasos de publish anteriores al despliegue han cambiado")
     if d1["uses"] != d2["uses"]:
         out.append("los dos deploy deben usar la misma acción fijada por SHA")

@@ -1,11 +1,16 @@
 """Alertas a Healthchecks: solo condiciones persistentes o cambios de estado (una vez), nunca un fallo suelto repetido."""
+import subprocess
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
+import yaml
 
 import feed_v2 as f2
 import sanity_check_v2 as sc
 from v2_world import END, NOW, REG, gen, install_world, jl, mk
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
@@ -125,3 +130,28 @@ def test_macro_solo_alerta_tras_7_dias_sin_refrescar():
     assert "IPC" in _macro(cpi={"stale": True, "last_date": _ago(80), "stale_since": _ago(8)})[0]
     assert "IPC" in _macro(cpi={"stale": True, "last_date": _ago(120)})[0]         # serie parada
     assert _macro(cpi={"stale": True, "last_date": None}) == []                    # sin clave de FRED: sección vacía a propósito
+
+
+# ---------------------------------------------------------------------------------------------------------------- solo se publica site/v2
+@pytest.mark.parametrize("extra,ok", [(None, True), ("index.html", False), (".oculto", False), ("v1/data.json", False), ("link", False), ("v2_is_link", False)])
+def test_publish_falla_si_site_lleva_algo_mas_que_v2(tmp_path, extra, ok):
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "publish-feed-v2.yml").read_text(encoding="utf-8"))
+    steps = wf["jobs"]["publish"]["steps"]
+    names = [s.get("name") for s in steps]
+    i = names.index("Refuse anything outside site/v2")
+    assert i < names.index("Add .nojekyll") < names.index("Upload Pages artifact")
+    assert not steps[i].get("if") and not steps[i].get("continue-on-error")
+    site = tmp_path / "site"
+    if extra == "v2_is_link":
+        (tmp_path / "otro").mkdir()
+        site.mkdir()
+        (site / "v2").symlink_to(tmp_path / "otro")
+    else:
+        (site / "v2").mkdir(parents=True)
+        if extra == "link":
+            (site / "x").symlink_to(tmp_path)
+        elif extra:
+            (site / extra).parent.mkdir(exist_ok=True)
+            (site / extra).write_text("x")
+    r = subprocess.run(["bash", "-eo", "pipefail", "-c", steps[i]["run"]], cwd=tmp_path, capture_output=True, text=True)
+    assert (r.returncode == 0) is ok, r.stdout + r.stderr
