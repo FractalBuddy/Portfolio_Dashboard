@@ -89,3 +89,39 @@ def test_simbolo_roto_alerta_una_sola_vez_y_el_que_va_y_viene_no_repite(world, t
     assert break_it() == []                                       # recae a los pocos días: va y viene, no repite
     assert step(False, 60) == ([], "active")
     assert len(break_it()) == 1
+
+
+# ---------------------------------------------------------------------------------------------------------------- cripto y macro
+def test_cripto_caida_alerta_a_partir_de_2_dias_y_si_desaparece(world, tmp_path, monkeypatch):
+    prev, _ = gen(tmp_path, "c0")
+
+    def down(params, tries=3):
+        raise OSError("boom")
+    monkeypatch.setattr(f2.fm, "_cg_markets", down)
+    for days, want in ((1, False), (2, False), (3, True), (9, True)):
+        now = NOW + timedelta(days=days)
+        world.end = END + timedelta(days=days)
+        out, _ = gen(tmp_path, "c%d" % days, prev=prev, now=now)
+        assert any("crypto/latest.json" in w for w in alerts(out, prev, now)) is want, days
+        prev = out
+
+
+def _macro(rates_since=None, cpi=None):
+    ctx = sc.Ctx(REG, NOW.date())
+    rates = [{"series": "DGS10", "stale": True, "stale_since": rates_since}] if rates_since else [{"series": "DGS10"}]
+    sc._macro_alerts({"rates": rates, "cpi_meta": cpi or {"stale": False}}, ctx)
+    return [w for w in ctx.warnings if isinstance(w, sc.Alert)]
+
+
+def _ago(n):
+    return (NOW.date() - timedelta(days=n)).isoformat()
+
+
+def test_macro_solo_alerta_tras_7_dias_sin_refrescar():
+    assert _macro() == [] and _macro(_ago(7)) == []
+    assert "DGS10" in _macro(_ago(8))[0]
+    assert _macro(cpi={"stale": False, "last_date": _ago(80)}) == []               # IPC mensual con su retraso normal
+    assert _macro(cpi={"stale": True, "last_date": _ago(80), "stale_since": _ago(3)}) == []
+    assert "IPC" in _macro(cpi={"stale": True, "last_date": _ago(80), "stale_since": _ago(8)})[0]
+    assert "IPC" in _macro(cpi={"stale": True, "last_date": _ago(120)})[0]         # serie parada
+    assert _macro(cpi={"stale": True, "last_date": None}) == []                    # sin clave de FRED: sección vacía a propósito

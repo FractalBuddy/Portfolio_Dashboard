@@ -687,7 +687,7 @@ Qué se avisa a Healthchecks lo decide el validador, no este fichero: un símbol
 símbolos activos del registro o si Yahoo cae a nivel global.
 También se avisa si más del 2 % de los símbolos activos publicados lleva datos de hace más de 6 días (12 en las bolsas con cierres largos: `.SS`, `.SZ`, `.TW`, `.TWO`, `.VN`, `.SR`, `.QA`,
 `.KW`) y, **una sola vez**, cuando un símbolo pasa a `invalid` o `delisted`: `problems.newly_broken` (`{símbolo: estado}`, opcional, solo en el run de la transición) y `symbols.<SYM>.alerted`
-(fecha de la última transición; antes de 30 días no se repite). Un símbolo aplazado cuya barra pasa de 7 días se publica con `stale`.
+(fecha de la última transición; antes de 30 días no se repite). Y si falta `crypto/latest.json` o lleva más de 2 días reutilizado, o si los tipos o el IPC llevan más de 7 días `stale`. Un símbolo aplazado cuya barra pasa de 7 días se publica con `stale`.
 
 <!-- ejemplo:health -->
 ```json
