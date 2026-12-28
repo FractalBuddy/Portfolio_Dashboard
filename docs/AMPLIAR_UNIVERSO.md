@@ -85,6 +85,7 @@ https://companiesmarketcap.com/, consultada el 27-11-2026; ver `docs/universo/TO
 | 2026-12-27 (top 800, tanda 4) | 80 OK de 81; `KFH.KW` en `KWF` (`UNIT`) | 79 (`CTVA` no: ya no está entre las 800) | 7 (`dormant`) |
 | 2026-12-28 (top 800, tanda 5) | 77 OK de 79; `J36.SI` en USD (`UNIT`); `ADCB.AE` `EMPTY` | 78 | 8 (`dormant`) |
 | 2026-12-28 (top 800, tanda 6) | 80 OK de 80 | 80 | 8 (`dormant`) |
+| 2026-12-28 (top 800, tanda 7) | 80 OK de 80 | 80 | 8 (`dormant`) |
 
 ## 3. Qué pasa si un símbolo muere después
 
