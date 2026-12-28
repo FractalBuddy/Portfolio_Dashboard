@@ -18,7 +18,7 @@ def _nuevas():
 
 def test_filas_nuevas_coherentes():
     filas = _nuevas()
-    assert len(filas) == 559
+    assert len(filas) == 586
     for r in filas:
         sufijo = re.search(r"\.[A-Z]+$", r["symbol"])
         assert r["currency"] == ("USD" if r["symbol"] in ("CPG.L", "J36.SI") else DIVISA[sufijo.group()] if sufijo else "USD"), r["symbol"]   # Compass cotiza en USD en Londres desde abril de 2026
