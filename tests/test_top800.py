@@ -9,7 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 LID = "top800-mcap@2026-12-27"
 DIVISA = {".SS": "CNY", ".SZ": "CNY", ".HK": "HKD", ".T": "JPY", ".PA": "EUR", ".DE": "EUR", ".MI": "EUR", ".AS": "EUR", ".MC": "EUR", ".SW": "CHF",
           ".L": "GBp", ".ST": "SEK", ".NS": "INR", ".SI": "SGD", ".TW": "TWD", ".SR": "SAR", ".AE": "AED", ".HE": "EUR", ".BR": "EUR", ".OL": "NOK", ".VI": "EUR", ".CO": "DKK", ".KW": "KWD", ".QA": "QAR", ".TO": "CAD", ".AD": "AED", ".MX": "MXN",
-          ".AX": "AUD", ".BK": "THB", ".VN": "VND", ".KS": "KRW", ".BO": "INR"}
+          ".AX": "AUD", ".BK": "THB", ".VN": "VND", ".KS": "KRW", ".BO": "INR", ".SA": "BRL", ".JK": "IDR"}
 
 
 def _nuevas():
@@ -18,7 +18,7 @@ def _nuevas():
 
 def test_filas_nuevas_coherentes():
     filas = _nuevas()
-    assert len(filas) == 399
+    assert len(filas) == 479
     for r in filas:
         sufijo = re.search(r"\.[A-Z]+$", r["symbol"])
         assert r["currency"] == ("USD" if r["symbol"] in ("CPG.L", "J36.SI") else DIVISA[sufijo.group()] if sufijo else "USD"), r["symbol"]   # Compass cotiza en USD en Londres desde abril de 2026
