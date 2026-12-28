@@ -669,7 +669,11 @@ class Run:
             old["stale_since"] = str(old.get("stale_since") or as_of.isoformat())[:10]
             self.emit(c.latest_path(sym), old)
         else:
-            self.copy_prev(c.latest_path(sym))
+            if not old.get("stale") and (self.today - as_of).days > STALE_BAR_DAYS:      # aplazado run tras run: el precio viejo se marca como tal
+                old = dict(old, stale=True, stale_since=as_of.isoformat())
+                self.emit(c.latest_path(sym), old)
+            else:
+                self.copy_prev(c.latest_path(sym))
             self.carry_intraday(entry)
         self.latest[sym] = old
         return True

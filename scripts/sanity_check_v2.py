@@ -62,6 +62,10 @@ MAX_ERRORS_SHOWN = 40
 MAX_BARS_PER_YEAR_FILE = 400
 MAX_INTRADAY_BARS = 800
 UNPUBLISHED_ALERT_FRACTION = 0.10  # más de este % de los símbolos activos del registro sin publicar = aviso a Healthchecks (menos: solo ::warning::)
+OLD_DATA_ALERT_FRACTION = 0.02    # más de este % de los símbolos activos PUBLICADOS con datos viejos = aviso a Healthchecks
+OLD_DATA_DAYS = 6                 # días naturales: cubre fin de semana (también el del Golfo), Navidad/Año Nuevo y la Golden Week japonesa
+OLD_DATA_DAYS_LONG = 12           # bolsas que cierran semana y pico seguida (Año Nuevo lunar, Golden Week china, Tet, Eid)
+LONG_HOLIDAY_SUFFIXES = (".SS", ".SZ", ".TW", ".TWO", ".VN", ".SR", ".QA", ".KW")
 FAIL_CLASSES = ("empty", "http_error", "timeout", "parse", "unit", "suspect")      # = feed_v2.FAIL_CLASSES (el validador no importa el generador)
 DROP_REASONS = ("close_missing", "close_not_finite", "close_le_0", "spike", "price_range", "unknown")      # = feed_v2.DROP_REASONS
 # IMPL2 (= crypto_history.py, que el validador no importa): historial cripto propio y altcoin season en sombra
@@ -1111,6 +1115,16 @@ def _health_alerts(h, ctx, latest_new=None):
     elif unpub:
         why = lambda s: failed.get(s) or ("not_listed" if s in not_listed else "sin datos")      # noqa: E731
         ctx.warn("%d símbolos sin publicar en este run (detalle en health.json): %s" % (len(unpub), ", ".join("%s (%s)" % (s, why(s)) for s in unpub[:8])))
+
+    # (iv) datos viejos persistentes (aplazados run tras run, mercado sin barras nuevas): sin fallo ni `stale` nadie se enteraría. Los invalid/delisted
+    # no cuentan: su aviso es el de la transición (una vez), y uno roto para siempre no puede dejar el check en rojo.
+    pub = [s for s in active if ctx.reg[s]["kind"] == "yahoo" and s in latest_new
+           and (syms.get(s) or {}).get("status") not in ("invalid", "delisted")]
+    old = sorted(s for s in pub if (ctx.today - _parse_day(latest_new[s]["as_of"])).days
+                 > (OLD_DATA_DAYS_LONG if s.endswith(LONG_HOLIDAY_SUFFIXES) else OLD_DATA_DAYS))
+    if len(old) > OLD_DATA_ALERT_FRACTION * len(pub):
+        ctx.warn("%d de %d símbolos activos publicados con datos de hace más de %d días: %s" % (
+            len(old), len(pub), OLD_DATA_DAYS, ", ".join(old[:8])), alert=True)
 
     # el resto: solo ::warning::
     if unit:
