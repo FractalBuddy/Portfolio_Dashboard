@@ -156,6 +156,13 @@ def build_doc(sym, prof, info, today, registry_currency=None):
     px = _price(info)
 
     block = {k: prof[k] for k in PROFILE_KEYS if k in prof}
+    for k in ("gross_margin", "operating_margin", "profit_margin"):            # un 0 exacto es el «no aplica» de Yahoo (bancos sin margen bruto)
+        if block.get(k) == 0:
+            del block[k]
+    fwd, trail = _num(info.get("forwardEps")), _num(info.get("trailingEps"))
+    broken_forward = bool(fwd and trail and 0 < fwd < 0.1 * trail and block.get("pe_forward", 0) > 200)   # 9433.T: BPA futuro sin ajustar al split
+    if broken_forward:
+        del block["pe_forward"]
     if block:
         doc["profile"] = block
     # Capitalización y EV: en la divisa de cotización. Si cotiza en una subunidad (GBp, ZAc, ILA) no se sabe si Yahoo da la cifra en peniques o en
@@ -186,7 +193,7 @@ def build_doc(sym, prof, info, today, registry_currency=None):
         block = {}
         for k in PER_SHARE_KEYS:
             v = _num(info.get(k))
-            if v is not None and abs(v) < 1e7:
+            if v is not None and abs(v) < 1e7 and not (broken_forward and k == "forwardEps"):
                 block[k] = round(v, 4)
         if "dividend_rate" in prof:
             block["dividend_rate"] = prof["dividend_rate"]

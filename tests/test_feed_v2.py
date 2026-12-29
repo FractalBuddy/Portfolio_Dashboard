@@ -394,16 +394,26 @@ def test_calendario_macro_solo_con_fred_y_filtrado(world, tmp_path, monkeypatch)
             {"release_id": 11, "release_name": "Something Irrelevant", "date": "2026-11-13"},
             {"release_id": 50, "release_name": "Employment Situation", "date": "2026-11-06"},
             {"release_id": 10, "release_name": "Consumer Price Index", "date": "2026-10-01"},      # pasada
-            {"release_id": 10, "release_name": "Consumer Price Index", "date": "mañana"}]}
+            {"release_id": 10, "release_name": "Consumer Price Index", "date": "mañana"},
+            {"release_id": 101, "release_name": "FOMC Press Release", "date": "2026-11-12"}]}      # FRED la fecha a diario: se ignora
     seen = []
     monkeypatch.setattr(f2.requests, "get", lambda url, **k: seen.append((url, k)) or Res())
     assert f2.build_calendar(date(2026, 10, 26)) == []                          # sin clave: ni una petición
     assert seen == []
     monkeypatch.setattr(fm, "FRED_API_KEY", "clave")
     cal = f2.build_calendar(date(2026, 10, 26))
-    assert cal == [{"date": "2026-11-12", "event": "US CPI"}, {"date": "2026-11-06", "event": "US Employment Situation"}]
+    assert cal == [{"date": "2026-11-06", "event": "US Employment Situation"}, {"date": "2026-11-12", "event": "US CPI"}]
     monkeypatch.setattr(f2.requests, "get", lambda url, **k: (_ for _ in ()).throw(RuntimeError("clave=clave")))
     assert f2.build_calendar(date(2026, 10, 26)) == []
+
+
+def test_las_decisiones_de_la_fed_salen_de_la_lista_oficial(monkeypatch):
+    class Res:
+        def raise_for_status(self): pass
+        def json(self): return {"release_dates": [{"release_name": "FOMC Press Release", "date": "2027-01-%02d" % d} for d in (4, 5, 6)]}
+    monkeypatch.setattr(f2.requests, "get", lambda url, **k: Res())
+    monkeypatch.setattr(fm, "FRED_API_KEY", "clave")
+    assert f2.build_calendar(date(2027, 1, 4)) == [{"date": "2027-01-27", "event": "FOMC decision"}]
 
 
 def test_noticias_usan_simbolos_codificados_y_el_campo_watchlist(world, tmp_path, monkeypatch):

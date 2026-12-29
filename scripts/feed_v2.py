@@ -77,8 +77,11 @@ CAL_MAX = 40
 CAL_PATTERNS = (                   # (regex sobre el nombre de la publicación en FRED, etiqueta)
     (r"^Consumer Price Index", "US CPI"), (r"^Employment Situation", "US Employment Situation"),
     (r"^Gross Domestic Product", "US GDP"), (r"^Personal Income and Outlays", "US Personal Income and Outlays (PCE)"),
-    (r"^FOMC Press Release", "FOMC decision"), (r"Advance Monthly Sales for Retail", "US Retail Sales"),
+    (r"Advance Monthly Sales for Retail", "US Retail Sales"),
 )
+# Las decisiones de la Fed no salen de FRED (su "FOMC Press Release" trae una fecha cada día): lista oficial de federalreserve.gov (segundo día de cada
+# reunión; la de octubre de 2027 no decide tipos). Ampliar cuando la Fed publique el calendario de 2028.
+FOMC_DECISIONS = ("2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09", "2027-07-28", "2027-09-15", "2027-11-17", "2028-01-26")
 _COIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._\-]{0,79}$")   # se usa con fullmatch: `$` aceptaría un «\n» final
 _COIN_SYM_RE = re.compile(r"^[A-Za-z0-9.\-]{1,15}$")
 _FX_PAIR_RE = re.compile(r"^([A-Z]{3})([A-Z]{3})=X$")
@@ -1341,6 +1344,8 @@ def build_calendar(today):
             label = next((lab for rx, lab in CAL_PATTERNS if re.search(rx, name)), None)
             if label:
                 out.append({"date": day.isoformat(), "event": label})
+        out += [{"date": d, "event": "FOMC decision"} for d in FOMC_DECISIONS if today.isoformat() <= d <= (today + timedelta(days=60)).isoformat()]
+        out.sort(key=lambda x: x["date"])
         return out[:CAL_MAX]
     except Exception as e:                                                   # noqa: BLE001 - sin {e}: la URL de la excepción lleva la api_key
         log("  ! calendario macro: %s" % type(e).__name__)
