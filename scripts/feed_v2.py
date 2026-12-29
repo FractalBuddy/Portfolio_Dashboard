@@ -75,6 +75,7 @@ NEWS_WATCHLIST_MAX = 25            # símbolos con titulares propios (los primer
 NEWS_PER_SYMBOL = 2
 YAHOO_RSS = "https://feeds.finance.yahoo.com/rss/2.0/headline?s={}&region=US&lang=en-US"
 CAL_MAX = 40
+CAL_PAGES = 10
 CAL_PATTERNS = (                   # (regex sobre el nombre de la publicación en FRED, etiqueta)
     (r"^Consumer Price Index", "US CPI"), (r"^Employment Situation", "US Employment Situation"),
     (r"^Gross Domestic Product", "US GDP"), (r"^Personal Income and Outlays", "US Personal Income and Outlays (PCE)"),
@@ -1357,13 +1358,19 @@ def build_calendar(today):
     if not fm.FRED_API_KEY or fm._budget_exhausted():
         return []
     try:
-        res = requests.get("https://api.stlouisfed.org/fred/releases/dates", timeout=fm._net_timeout(15), params={
-            "api_key": fm.FRED_API_KEY, "file_type": "json", "realtime_start": today.isoformat(),
-            "realtime_end": (today + timedelta(days=60)).isoformat(), "include_release_dates_with_no_data": "true",
-            "order_by": "release_date", "sort_order": "asc", "limit": 1000})
-        res.raise_for_status()
         out = []
-        for r in res.json().get("release_dates", []):
+        rows = []
+        for page in range(CAL_PAGES):                      # FRED devuelve como mucho 1000 filas y en 60 días hay varias veces eso
+            res = requests.get("https://api.stlouisfed.org/fred/releases/dates", timeout=fm._net_timeout(15), params={
+                "api_key": fm.FRED_API_KEY, "file_type": "json", "realtime_start": today.isoformat(),
+                "realtime_end": (today + timedelta(days=60)).isoformat(), "include_release_dates_with_no_data": "true",
+                "order_by": "release_date", "sort_order": "asc", "limit": 1000, "offset": page * 1000})
+            res.raise_for_status()
+            chunk = res.json().get("release_dates", [])
+            rows += chunk
+            if len(chunk) < 1000:
+                break
+        for r in rows:
             day, name = parse_day(r.get("date")), str(r.get("release_name") or "")
             if day is None or day < today:
                 continue

@@ -416,6 +416,26 @@ def test_las_decisiones_de_la_fed_salen_de_la_lista_oficial(monkeypatch):
     assert f2.build_calendar(date(2027, 1, 4)) == [{"date": "2027-01-27", "event": "FOMC decision"}]
 
 
+def test_el_calendario_recorre_todas_las_paginas_de_fred(monkeypatch):
+    daily = [{"release_name": "Commercial Paper", "date": "2026-12-30"}] * 1000
+    last = [{"release_name": "Consumer Price Index", "date": "2027-01-13"}]
+    offsets = []
+
+    class Res:
+        def __init__(self, rows): self.rows = rows
+        def raise_for_status(self): pass
+        def json(self): return {"release_dates": self.rows}
+
+    def get(url, **k):
+        offsets.append(k["params"]["offset"])
+        return Res(daily if k["params"]["offset"] == 0 else last)
+
+    monkeypatch.setattr(f2.requests, "get", get)
+    monkeypatch.setattr(fm, "FRED_API_KEY", "clave")
+    cal = f2.build_calendar(date(2026, 12, 29))
+    assert {"date": "2027-01-13", "event": "US CPI"} in cal and offsets == [0, 1000]
+
+
 def test_noticias_usan_simbolos_codificados_y_el_campo_watchlist(world, tmp_path, monkeypatch):
     urls = []
 
