@@ -811,7 +811,14 @@ def check_continuity(site, prev, new_manifest_files, latest_new, ctx, splits=Non
         ctx.regress("generated_at (%s) anterior al del sitio publicado (%s): ¿se está re-publicando un run viejo?" % (ng, pg))
     # el sitio no encoge
     new_total = sum(v["bytes"] for v in new_manifest_files.values())
-    prev_total = sum(v.get("bytes", 0) for v in prev_files.values() if isinstance(v, dict))
+    # El 1 de enero la ventana avanza y se poda el año más antiguo entero (~9 % del sitio): lo que sale de la ventana no cuenta como encogimiento.
+    first_year = ctx.today.year - c.HISTORY_YEARS + 1
+
+    def pruned(rel):
+        cls = c.classify_path(rel)
+        return cls is not None and cls[0] == "daily" and cls[2] < first_year and rel not in new_manifest_files
+
+    prev_total = sum(v.get("bytes", 0) for rel, v in prev_files.items() if isinstance(v, dict) and not pruned(rel))
     if prev_total and new_total < MIN_SIZE_RATIO_VS_PREV * prev_total:
         ctx.regress("el sitio pesa %d bytes, menos del %d %% del anterior (%d)" % (new_total, int(MIN_SIZE_RATIO_VS_PREV * 100), prev_total))
     # símbolos que desaparecen
