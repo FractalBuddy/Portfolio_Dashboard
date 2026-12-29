@@ -137,6 +137,16 @@ def drop_invalid_fields(doc, today):
     return doc
 
 
+def cap_in_major_unit(cap, info, px, quote_cur):
+    """¿La capitalización de un valor que cotiza en subunidad viene en la divisa mayor (libras, no peniques)? Solo comprueba, no calcula nada que
+    se publique: capitalización / (precio en la mayor × acciones) ronda 1 si viene en la mayor (algo más con varias clases de acciones) y 100 si
+    viene en la subunidad. Sin precio o sin número de acciones no se puede saber -> False."""
+    shares = _num(info.get("sharesOutstanding"))
+    if px is None or shares is None or shares <= 0:
+        return False
+    return 0.3 < cap / (px / c.SUBUNIT_FAMILIES[quote_cur][1] * shares) < 5
+
+
 def build_doc(sym, prof, info, today, registry_currency=None):
     """fetch_stock_profile (`prof`, con sus marcas `_...`) + el `info` del que salió -> documento p.json, o None si no hay nada publicable.
     `registry_currency`: divisa del registro; si la de `info` no coincide (tal cual), los bloques en divisa de cotización no se publican."""
@@ -165,12 +175,15 @@ def build_doc(sym, prof, info, today, registry_currency=None):
         del block["pe_forward"]
     if block:
         doc["profile"] = block
-    # Capitalización y EV: en la divisa de cotización. Si cotiza en una subunidad (GBp, ZAc, ILA) no se sabe si Yahoo da la cifra en peniques o en
-    # libras: el bloque no se publica (pregunta abierta en el informe).
-    if quote_cur and quote_cur not in c.SUBUNIT_FAMILIES:
+    # Capitalización y EV: en la divisa de cotización. Si cotiza en una subunidad (GBp, ZAc, ILA), solo se publica si la propia respuesta de Yahoo
+    # demuestra que la cifra viene en la divisa mayor (`cap_in_major_unit`); en caso de duda, no se publica.
+    if quote_cur:
         block = {k: prof[k] for k in VALUATION_KEYS if k in prof}
         if "market_cap" in block:
-            doc["valuation"] = dict(block, currency=quote_cur)
+            if quote_cur not in c.SUBUNIT_FAMILIES:
+                doc["valuation"] = dict(block, currency=quote_cur)
+            elif fin_cur != quote_cur and cap_in_major_unit(block["market_cap"], info, px, quote_cur):
+                doc["valuation"] = dict(block, currency=c.SUBUNIT_FAMILIES[quote_cur][0])
     if quote_cur and px is not None:
         block = {}
         if "target_mean" in prof:

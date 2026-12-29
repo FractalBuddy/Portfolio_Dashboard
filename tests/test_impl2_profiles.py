@@ -105,10 +105,28 @@ def test_adr_dos_divisas_nunca_se_mezclan():
 def test_subunidad_gbp_sin_capitalizacion_y_precios_en_peniques():
     info = dict(INFO, currency="GBp", financialCurrency="GBP", currentPrice=4500.0, targetMeanPrice=5000.0, targetHighPrice=6000.0,
                 targetLowPrice=4000.0, targetMedianPrice=5100.0, fiftyTwoWeekHigh=4800.0, fiftyTwoWeekLow=3900.0)
+    info.pop("sharesOutstanding", None)                                     # sin acciones no se puede comprobar la unidad de la capitalización
     doc = doc_for(info, "ULVR.L", "GBp")
     assert "valuation" not in doc and "per_share" not in doc
     assert doc["price"]["currency"] == "GBp" and doc["price"]["targetHighPrice"] == 6000.0 and doc["financials"]["currency"] == "GBP"
     assert "price" not in doc_for(info, "ULVR.L", "GBP")                    # Yahoo dice GBp y el registro GBP: incoherente, fuera
+
+
+def test_subunidad_capitalizacion_solo_si_viene_en_la_divisa_mayor():
+    base = dict(INFO, currency="GBp", financialCurrency="USD", currentPrice=4500.0, sharesOutstanding=2_000_000_000)   # 45 £ x 2e9 = 9e10 £
+    doc = doc_for(dict(base, marketCap=90_000_000_000), "ULVR.L", "GBp")
+    assert doc["valuation"]["currency"] == "GBP" and doc["valuation"]["market_cap"] == 90_000_000_000
+    assert problems(doc, "ULVR.L") == []
+    assert "valuation" not in doc_for(dict(base, marketCap=9_000_000_000_000), "ULVR.L", "GBp")   # en peniques: fuera
+    sin = dict(base, marketCap=90_000_000_000)
+    del sin["sharesOutstanding"]
+    assert "valuation" not in doc_for(sin, "ULVR.L", "GBp")                                       # sin con qué comprobarlo: fuera
+
+
+def test_capitalizacion_en_wones_por_encima_de_10_15():
+    doc = doc_for(dict(INFO, currency="KRW", financialCurrency="KRW", currentPrice=374_500.0, marketCap=2_100_000_000_000_000), "005930.KS", "KRW")
+    assert doc["valuation"]["market_cap"] == 2_100_000_000_000_000
+    assert problems(doc, "005930.KS") == []
 
 
 def test_incoherentes_no_aparecen():
