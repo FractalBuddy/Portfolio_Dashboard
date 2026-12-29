@@ -892,3 +892,15 @@ def test_AU06_un_cambio_de_nivel_sostenido_no_es_un_pico(site):
     edit(new, "s/AAPL/d/2026.json", mut)
     errs, warns = run(new, prev)
     assert not has(errs, "picos aislados") and not has(warns, "picos aislados")
+
+
+@pytest.mark.parametrize("year,regresa", [(2000, False), (None, True)])
+def test_la_poda_del_anio_que_sale_de_la_ventana_no_cuenta_como_encogimiento(site, year, regresa):
+    """El 1 de enero desaparecen de golpe los diarios del año más antiguo: eso no es un sitio a medias. Si falta un año de dentro, sí."""
+    prev, new = site
+    m = load(prev, "manifest.json")
+    total = sum(v["bytes"] for v in m["files"].values())
+    y = year or date.today().year - 1
+    m["files"]["s/AAPL/d/%d.json" % y] = {"bytes": total, "sha256": "0" * 64}
+    save(prev, "manifest.json", m, repack=False)
+    assert bool(has(run(new, prev)[0], "el sitio pesa")) is regresa
