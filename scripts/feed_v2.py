@@ -67,6 +67,7 @@ DROPPED_KEEP = 50                  # fechas descartadas que se recuerdan por sí
 INTRADAY_MAX_BARS = 800
 V2_YAHOO_BUDGET_SECONDS = 13 * 60
 V2_HARD_BUDGET_SECONDS = 17 * 60   # BE-12: tope global del run (el job tiene más margen para descargar el sitio anterior y subir el artefacto)
+REALERT_QUIET_DAYS = 30            # un símbolo que vuelve a romperse antes de este plazo (va y viene) no se avisa otra vez
 CRYPTO_TOP_N = 250
 CRYPTO_BATCH = 250                 # CoinGecko admite hasta 250 por página
 CRYPTO_MAX_CARRY_DAYS = 7
@@ -672,7 +673,11 @@ class Run:
             old["stale_since"] = str(old.get("stale_since") or as_of.isoformat())[:10]
             self.emit(c.latest_path(sym), old)
         else:
-            self.copy_prev(c.latest_path(sym))
+            if not old.get("stale") and (self.today - as_of).days > STALE_BAR_DAYS:      # aplazado run tras run: el precio viejo se marca como tal
+                old = dict(old, stale=True, stale_since=as_of.isoformat())
+                self.emit(c.latest_path(sym), old)
+            else:
+                self.copy_prev(c.latest_path(sym))
             self.carry_intraday(entry)
         self.latest[sym] = old
         return True
@@ -769,7 +774,7 @@ class Run:
                 self.stats["dormant"] += 1
             st["tier"] = e["tier"]
             st["status"] = st.get("status") if st.get("status") in ("active", "invalid", "delisted") else "active"
-            self.state[sym] = {k: v for k, v in st.items() if k in ("status", "fail_streak", "last_ok", "last_try", "tier", "dropped", "dropped_why") and v is not None}
+            self.state[sym] = {k: v for k, v in st.items() if k in ("status", "fail_streak", "last_ok", "last_try", "tier", "dropped", "dropped_why", "alerted") and v is not None}
         self.stats["backfilled"] = self.backfills
 
     # -- Símbolos con datos inválidos (AT-04) --------------------------------------------------------------------------------
@@ -839,7 +844,7 @@ class Run:
             self.stats["failed"] += 1
             self.problems["failed"][sym] = "parse"
             old = self.prev_state.get(sym) or {}
-            now = {k: old[k] for k in ("status", "last_ok", "dropped", "dropped_why") if old.get(k) is not None}
+            now = {k: old[k] for k in ("status", "last_ok", "dropped", "dropped_why", "alerted") if old.get(k) is not None}
             now.update({"fail_streak": int(old.get("fail_streak", entry["fail_streak"])) + 1, "last_try": self.generated_at, "tier": entry["tier"]})
             if now.get("status") not in ("active", "invalid", "delisted"):
                 now["status"] = "active"
@@ -879,7 +884,7 @@ class Run:
             self.stats["updated"] -= 1
             self.stats["carried_stale"] += 1 if kept else 0
             old = self.prev_state.get(sym) or {}
-            now = {k: old[k] for k in ("last_ok", "dropped", "dropped_why") if old.get(k) is not None and (has_files or k != "last_ok")}
+            now = {k: old[k] for k in ("last_ok", "dropped", "dropped_why", "alerted") if old.get(k) is not None and (has_files or k != "last_ok")}
             self.state[sym] = dict(now, status="active", fail_streak=0, last_try=self.generated_at, tier=entries[sym]["tier"])
 
     def same_as_prev(self, rel):
@@ -1168,7 +1173,21 @@ class Run:
             doc["lists"] = lists
         self.emit_split("index", doc)
 
+    def newly_broken(self):
+        """{símbolo: estado} de los que PASAN en este run a invalid/delisted: se avisa en la transición y nunca mientras sigan así. `alerted` (fecha de la
+        última transición) calla a los que van y vienen."""
+        out = {}
+        for sym, st in self.state.items():
+            if st.get("status") not in ("invalid", "delisted") or (self.prev_state.get(sym) or {}).get("status") in ("invalid", "delisted"):
+                continue
+            last = parse_day(st.get("alerted"))
+            if last is None or (self.today - last).days > REALERT_QUIET_DAYS:
+                out[sym] = st["status"]
+            st["alerted"] = self.today.isoformat()
+        return out
+
     def build_health(self, duration, http):
+        broken = self.newly_broken()
         cap = lambda l: sorted(set(l))[:40]                                  # noqa: E731
         capd = lambda d: dict(sorted(d.items())[:40])                        # noqa: E731
         published = sum(1 for e in self.registry if e["kind"] == "yahoo" and e["symbol"] in self.latest)
@@ -1196,6 +1215,8 @@ class Run:
             n = len(set(self.held) - set(self.isolated))                       # (uno que además esté apartado ya cuenta en `isolated`)
             counts.update({"held": n} if n else {})
             doc["problems"]["held"] = capd(self.held)
+        if broken:                                                             # aditivo: solo en el run de la transición
+            doc["problems"]["newly_broken"] = capd(broken)
         if self.splits:
             doc["problems"]["splits"] = dict(sorted(self.splits.items()))
         yh = yahoo_http_doc(getattr(self, "yahoo_http", None))
@@ -1203,6 +1224,11 @@ class Run:
             doc["run"]["yahoo_http"] = yh
         if self.crypto_history is not None:                                    # IMPL2: aditivo, clave nueva al final
             doc["crypto_history"] = self.crypto_history
+        if len(c.dumps(doc)) > c.MAX_BYTES["health"]:
+            # Muchas barras sin cierre a la vez: pasarse del tope dejaría TODO el feed sin publicar. Se sacrifica el motivo por símbolo (las fechas se
+            # quedan y `problems.dropped_bars` conserva los motivos de este run).
+            doc["symbols"] = {s: {k: v for k, v in st.items() if k != "dropped_why"} for s, st in self.state.items()}
+            log("  ! health.json no cabe en su tope: se publica sin dropped_why por símbolo")
         self.emit_split("health", doc)
 
     def _digest(self, rel):

@@ -621,7 +621,8 @@ def test_stale_sin_stale_since_es_error(site):
     assert has(run(new, prev)[0], "stale y stale_since")
 
 
-def test_sin_crypto_y_crypto_stale_son_aviso_no_alerta(site):
+def test_sin_crypto_alerta_y_crypto_stale_reciente_solo_aviso(site):
+    # REQUISITO CAMBIADO (alertas-feed): que la cripto DESAPAREZCA del sitio es alerta; reutilizada hace poco sigue siendo solo aviso.
     prev, new = site
     edit(new, "crypto/latest.json", lambda d: d.update(stale=True, stale_since="2026-10-25"))
     warns = run(new, prev)[1]
@@ -629,7 +630,7 @@ def test_sin_crypto_y_crypto_stale_son_aviso_no_alerta(site):
     os.remove(path(new, "crypto/latest.json"))
     pack(new)
     warns = run(new, prev)[1]
-    assert has([str(w) for w in warns], "sin crypto/latest.json") and not any(isinstance(w, sc.Alert) for w in warns)
+    assert has([str(w) for w in warns], "sin crypto/latest.json") and any(isinstance(w, sc.Alert) and "crypto/latest.json" in w for w in warns)
 
 
 # ------------------------------------------------------------------ qué avisa a Healthchecks (alertas): solo >10 % sin publicar o caída global de Yahoo

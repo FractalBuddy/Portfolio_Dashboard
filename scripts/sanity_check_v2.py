@@ -62,6 +62,12 @@ MAX_ERRORS_SHOWN = 40
 MAX_BARS_PER_YEAR_FILE = 400
 MAX_INTRADAY_BARS = 800
 UNPUBLISHED_ALERT_FRACTION = 0.10  # más de este % de los símbolos activos del registro sin publicar = aviso a Healthchecks (menos: solo ::warning::)
+OLD_DATA_ALERT_FRACTION = 0.02    # más de este % de los símbolos activos PUBLICADOS con datos viejos = aviso a Healthchecks
+OLD_DATA_DAYS = 6                 # días naturales: cubre fin de semana (también el del Golfo), Navidad/Año Nuevo y la Golden Week japonesa
+OLD_DATA_DAYS_LONG = 12           # bolsas que cierran semana y pico seguida (Año Nuevo lunar, Golden Week china, Tet, Eid)
+LONG_HOLIDAY_SUFFIXES = (".SS", ".SZ", ".TW", ".TWO", ".VN", ".SR", ".QA", ".KW")
+CRYPTO_STALE_ALERT_DAYS = 2       # crypto/latest.json reutilizado desde hace más días = aviso a Healthchecks (también si falta)
+MACRO_STALE_ALERT_DAYS = 7        # tipos / IPC reutilizados desde hace más días (se cuenta desde que FRED dejó de responder, no desde la fecha del dato)
 FAIL_CLASSES = ("empty", "http_error", "timeout", "parse", "unit", "suspect")      # = feed_v2.FAIL_CLASSES (el validador no importa el generador)
 DROP_REASONS = ("close_missing", "close_not_finite", "close_le_0", "spike", "price_range", "unknown")      # = feed_v2.DROP_REASONS
 # IMPL2 (= crypto_history.py, que el validador no importa): historial cripto propio y altcoin season en sombra
@@ -340,11 +346,13 @@ HEALTH_SPEC = obj({
                      "invalid_files": mapping(re.compile(r"^(?:s|crypto/h)/[A-Za-z0-9._^=/\-]{1,100}\.json$"), enum("restored", "excluded"), 40),
                      # Splits: aditivos y opcionales. held: símbolo retenido en lo publicado -> regla que incumplía; splits: [[fecha, ratio]] aplicados
                      "held": mapping(c.SYMBOL_RE, enum(*HELD_REASONS), 40),
+                     # aditivo y opcional: símbolos que pasan a invalid/delisted en ESTE run
+                     "newly_broken": mapping(c.SYMBOL_RE, enum("invalid", "delisted"), 40),
                      "splits": mapping(c.SYMBOL_RE, lambda v, ctx: None if sp.valid(v) else "no es una lista [[fecha, ratio]]", c.MAX_REGISTRY_SYMBOLS)},
                     required=set(_PROBLEMS)),
     "symbols": mapping(c.SYMBOL_RE, obj({"status": enum("active", "dormant", "invalid", "delisted"), "reason": enum("not_listed"), "fail_streak": integer(0, 1000),
                                           "last_ok": stamp, "last_try": stamp, "tier": enum(*c.TIERS), "dropped": seq(day(), 50),
-                                          "dropped_why": mapping(_DATE_RE, enum(*DROP_REASONS), 50)},
+                                          "dropped_why": mapping(_DATE_RE, enum(*DROP_REASONS), 50), "alerted": day()},
                                          required={"status", "fail_streak", "tier"}),
                        c.MAX_REGISTRY_SYMBOLS)},
     required={"schema", "generated_at", "run", "counts", "problems", "symbols"})
@@ -967,10 +975,8 @@ def check_site(site, registry, prev=None, *, today=None, allow_regression=False,
     if stale:
         ctx.warn("%d de %d símbolos con precio antiguo (stale): %s" % (len(stale), len(pub), ", ".join(sorted(stale)[:8])))
     _health_alerts(docs.get("health"), ctx, latest_new)
-    if any(e["kind"] == "crypto" for e in registry) and "crypto/latest.json" not in files:
-        ctx.warn("sin crypto/latest.json en este run")
-    elif docs.get("crypto") and docs["crypto"].get("stale"):
-        ctx.warn("crypto/latest.json reutilizado del run anterior (CoinGecko no respondió)")
+    _crypto_alerts(docs.get("crypto"), "crypto/latest.json" in files, ctx)
+    _macro_alerts(docs.get("macro"), ctx)
 
     # REQUISITO CAMBIADO (ESCALA_V2, bloque 3): un sitio anterior bajado solo en formato 2 (sin manifest.json) también sirve para la continuidad.
     prev_ok = bool(prev) and (os.path.isfile(os.path.join(prev, "manifest.json")) or _prev_manifest(prev) is not None)
@@ -1119,6 +1125,22 @@ def _health_alerts(h, ctx, latest_new=None):
         why = lambda s: failed.get(s) or ("not_listed" if s in not_listed else "sin datos")      # noqa: E731
         ctx.warn("%d símbolos sin publicar en este run (detalle en health.json): %s" % (len(unpub), ", ".join("%s (%s)" % (s, why(s)) for s in unpub[:8])))
 
+    # (iv) datos viejos persistentes (aplazados run tras run, mercado sin barras nuevas): sin fallo ni `stale` nadie se enteraría. Los invalid/delisted
+    # no cuentan: su aviso es el de la transición (una vez), y uno roto para siempre no puede dejar el check en rojo.
+    pub = [s for s in active if ctx.reg[s]["kind"] == "yahoo" and s in latest_new
+           and (syms.get(s) or {}).get("status") not in ("invalid", "delisted")]
+    old = sorted(s for s in pub if latest_new[s].get("as_of") and (ctx.today - _parse_day(latest_new[s]["as_of"])).days
+                 > (OLD_DATA_DAYS_LONG if s.endswith(LONG_HOLIDAY_SUFFIXES) else OLD_DATA_DAYS))
+    if len(old) > OLD_DATA_ALERT_FRACTION * len(pub):
+        ctx.warn("%d de %d símbolos activos publicados con datos de hace más de %d días: %s" % (
+            len(old), len(pub), OLD_DATA_DAYS, ", ".join(old[:8])), alert=True)
+
+    # (v) un símbolo se acaba de romper del todo: una vez, en la transición
+    broken = problems.get("newly_broken") if isinstance(problems.get("newly_broken"), dict) else {}
+    if broken:
+        ctx.warn("%d símbolos pasan a no válidos en este run (aviso único): %s" % (
+            len(broken), ", ".join("%s (%s)" % (s, w) for s, w in sorted(broken.items())[:8])), alert=True)
+
     # el resto: solo ::warning::
     if unit:
         ctx.warn("%d símbolos no publicados por divisa/unidad distinta de la del registro: %s" % (
@@ -1143,6 +1165,36 @@ def _health_alerts(h, ctx, latest_new=None):
     rebased = problems.get("rebased") or []
     if rebased:
         ctx.warn("series bajadas enteras otra vez por rebase (split/ajuste): %s" % ", ".join(str(s) for s in rebased[:8]))
+
+
+def _older_than(value, days, ctx):
+    d = _parse_day(value) if isinstance(value, str) else None
+    return d is not None and (ctx.today - d).days > days
+
+
+def _crypto_alerts(doc, present, ctx):
+    if not any(e["kind"] == "crypto" and e["status"] == "active" for e in ctx.reg.values()):
+        return
+    if not present:
+        ctx.warn("sin crypto/latest.json en este run: la cripto ha desaparecido del sitio", alert=True)
+    elif isinstance(doc, dict) and doc.get("stale"):
+        ctx.warn("crypto/latest.json reutilizado del run anterior (CoinGecko no respondió; sin datos nuevos desde %s)" % _line(doc.get("stale_since"))[:10],
+                 alert=_older_than(doc.get("stale_since"), CRYPTO_STALE_ALERT_DAYS, ctx))
+
+
+def _macro_alerts(doc, ctx):
+    """Tipos e IPC persistentemente sin refrescar (clave de FRED caducada, serie retirada). Un dato mensual publicado con su retraso normal no es `stale`."""
+    if not isinstance(doc, dict):
+        return
+    old = [str(r.get("series")) for r in doc.get("rates") or [] if isinstance(r, dict) and r.get("stale") and _older_than(r.get("stale_since"), MACRO_STALE_ALERT_DAYS, ctx)]
+    meta = doc.get("cpi_meta") if isinstance(doc.get("cpi_meta"), dict) else {}
+    if meta.get("stale"):
+        since = meta.get("stale_since")
+        # sin stale_since pero con datos: FRED responde y la última observación tiene ya más de CPI_STALE_DAYS (serie parada)
+        if _older_than(since, MACRO_STALE_ALERT_DAYS, ctx) if since else bool(meta.get("last_date")):
+            old.append("IPC")
+    if old:
+        ctx.warn("macro sin refrescar desde hace más de %d días (FRED): %s" % (MACRO_STALE_ALERT_DAYS, ", ".join(old[:8])), alert=True)
 
 
 def _digests(site, files):

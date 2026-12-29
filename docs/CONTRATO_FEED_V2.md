@@ -63,7 +63,7 @@ todavía, así que el umbral de ~14 h sigue vigente. Detalle en el README, «Cad
 * **Sin precios <= 0**: ninguna serie diaria lleva `o`, `h`, `l` ni `c` no finitos o <= 0 (el WTI, `CL=F`, cerró en negativo el 2020-04-20). El generador
   **descarta la barra solo si su cierre** es no finito o <= 0 (la serie tiene un hueco en esa fecha) y la **anota** en `health.json` con su motivo:
   `problems.dropped_bars` (`{símbolo: {n, dates, reasons}}`, acumulado de todo el histórico; `reasons` = `{fecha: motivo}` de las `dates` listadas) y
-  `symbols.<SYM>.dropped` / `symbols.<SYM>.dropped_why`. Motivos (clase cerrada): `close_missing` (cierre vacío o ausente), `close_not_finite` (infinito o no numérico),
+  `symbols.<SYM>.dropped` / `symbols.<SYM>.dropped_why` (si `health.json` no cabe en su tope se publica sin `dropped_why`). Motivos (clase cerrada): `close_missing` (cierre vacío o ausente), `close_not_finite` (infinito o no numérico),
   `close_le_0` (cero o negativo), `spike` (pico aislado, ver abajo), `price_range` (cierre fuera del rango plausible de su `unit`) y `unknown` (anotada por una versión anterior que no guardaba el motivo). Una barra con `open`/`high`/`low` no finito o <= 0 **pero cierre
   válido** (el 2020-04-21 el WTI cerró en +10,01 $ con mínimo de -40,32) **no se descarta**: ese campo se sustituye por el cierre y el rango `l..h` se recalcula con los
   valores válidos. Si un símbolo pierde **más de 3 barras o más del 1 %** de las suyas, sus datos se consideran sospechosos y **no se publica** (`problems.suspect`,
@@ -685,6 +685,9 @@ reintentan en cada run. **Solo aparecen si hay alguno**; un cliente que no los c
 Una cripto del registro que no aparece en el lote de CoinGecko figura en `symbols` como `{"status": "dormant", "reason": "not_listed", ...}`; no bloquea nada.
 Qué se avisa a Healthchecks lo decide el validador, no este fichero: un símbolo suelto sin publicar es solo un aviso en el log; se avisa si quedan sin publicar más del 10 % de los
 símbolos activos del registro o si Yahoo cae a nivel global.
+También se avisa si más del 2 % de los símbolos activos publicados lleva datos de hace más de 6 días (12 en las bolsas con cierres largos: `.SS`, `.SZ`, `.TW`, `.TWO`, `.VN`, `.SR`, `.QA`,
+`.KW`) y, **una sola vez**, cuando un símbolo pasa a `invalid` o `delisted`: `problems.newly_broken` (`{símbolo: estado}`, opcional, solo en el run de la transición) y `symbols.<SYM>.alerted`
+(fecha de la última transición; antes de 30 días no se repite). Y si falta `crypto/latest.json` o lleva más de 2 días reutilizado, o si los tipos o el IPC llevan más de 7 días `stale`. Un símbolo aplazado cuya barra pasa de 7 días se publica con `stale`.
 
 <!-- ejemplo:health -->
 ```json

@@ -294,6 +294,14 @@ jobs:
           case "$ga" in ""|*[!0-9A-Za-z:.+-]*) echo "::error::generated_at con formato inesperado"; exit 1;; esac
           echo "generated_at=$ga" >> "$GITHUB_OUTPUT"
 
+      # El artefacto lo escribe `fetch` (código de terceros) y Pages sube `site/` entero, pero solo se valida `site/v2`: nada más puede viajar.
+      - name: Refuse anything outside site/v2
+        run: |
+          if [ "$(ls -A site)" != "v2" ] || [ -L site/v2 ] || [ ! -d site/v2 ]; then
+            echo "::error::contenido inesperado en site/: solo puede haber la carpeta v2"
+            exit 1
+          fi
+
       # Sin Jekyll: no queremos que Pages ignore carpetas o ficheros por su nombre (los símbolos pueden empezar por «^»).
       - name: Add .nojekyll
         run: touch site/.nojekyll
