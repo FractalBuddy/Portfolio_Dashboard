@@ -75,11 +75,9 @@ NEWS_WATCHLIST_MAX = 25            # símbolos con titulares propios (los primer
 NEWS_PER_SYMBOL = 2
 YAHOO_RSS = "https://feeds.finance.yahoo.com/rss/2.0/headline?s={}&region=US&lang=en-US"
 CAL_MAX = 40
-CAL_PAGES = 10
-CAL_PATTERNS = (                   # (regex sobre el nombre de la publicación en FRED, etiqueta)
-    (r"^Consumer Price Index", "US CPI"), (r"^Employment Situation", "US Employment Situation"),
-    (r"^Gross Domestic Product", "US GDP"), (r"^Personal Income and Outlays", "US Personal Income and Outlays (PCE)"),
-    (r"Advance Monthly Sales for Retail", "US Retail Sales"),
+CAL_RELEASES = (                     # (release_id de FRED, etiqueta)
+    (10, "US CPI"), (50, "US Employment Situation"), (53, "US GDP"),
+    (54, "US Personal Income and Outlays (PCE)"), (9, "US Retail Sales"),
 )
 # Las decisiones de la Fed no salen de FRED (su "FOMC Press Release" trae una fecha cada día): lista oficial de federalreserve.gov (segundo día de cada
 # reunión; la de octubre de 2027 no decide tipos). Ampliar cuando la Fed publique el calendario de 2028.
@@ -1354,35 +1352,26 @@ def normalize_coins(rows, today, dropped=None):
 
 
 def build_calendar(today):
-    """Próximas publicaciones macro de EE. UU. (FRED `releases/dates`, requiere FRED_API_KEY). Best-effort: sin clave o si falla, lista vacía."""
+    """Próximas publicaciones macro de EE. UU. (FRED `release/dates`, una petición por publicación; requiere FRED_API_KEY) y decisiones de la Fed.
+    Best-effort: sin clave, lista vacía; una publicación que falla no quita las demás."""
     if not fm.FRED_API_KEY or fm._budget_exhausted():
         return []
-    try:
-        out = []
-        rows = []
-        for page in range(CAL_PAGES):                      # FRED devuelve como mucho 1000 filas y en 60 días hay varias veces eso
-            res = requests.get("https://api.stlouisfed.org/fred/releases/dates", timeout=fm._net_timeout(15), params={
-                "api_key": fm.FRED_API_KEY, "file_type": "json", "realtime_start": today.isoformat(),
-                "realtime_end": (today + timedelta(days=60)).isoformat(), "include_release_dates_with_no_data": "true",
-                "order_by": "release_date", "sort_order": "asc", "limit": 1000, "offset": page * 1000})
+    first, end = today.isoformat(), (today + timedelta(days=60)).isoformat()
+    out = [{"date": d, "event": "FOMC decision"} for d in FOMC_DECISIONS if first <= d <= end]
+    for release_id, label in CAL_RELEASES:
+        try:
+            res = requests.get("https://api.stlouisfed.org/fred/release/dates", timeout=fm._net_timeout(15), params={
+                "api_key": fm.FRED_API_KEY, "file_type": "json", "release_id": release_id, "realtime_end": "9999-12-31",
+                "include_release_dates_with_no_data": "true", "sort_order": "desc", "limit": 40})
             res.raise_for_status()
-            chunk = res.json().get("release_dates", [])
-            rows += chunk
-            if len(chunk) < 1000:
-                break
-        for r in rows:
-            day, name = parse_day(r.get("date")), str(r.get("release_name") or "")
-            if day is None or day < today:
-                continue
-            label = next((lab for rx, lab in CAL_PATTERNS if re.search(rx, name)), None)
-            if label:
-                out.append({"date": day.isoformat(), "event": label})
-        out += [{"date": d, "event": "FOMC decision"} for d in FOMC_DECISIONS if today.isoformat() <= d <= (today + timedelta(days=60)).isoformat()]
-        out.sort(key=lambda x: x["date"])
-        return out[:CAL_MAX]
-    except Exception as e:                                                   # noqa: BLE001 - sin {e}: la URL de la excepción lleva la api_key
-        log("  ! calendario macro: %s" % type(e).__name__)
-        return []
+            days = sorted(d for d in (parse_day(r.get("date")) for r in res.json().get("release_dates", [])) if d)
+            found = [d.isoformat() for d in days if first <= d.isoformat() <= end]
+            out += [{"date": d, "event": label} for d in found]
+            log("  calendario macro: %s: %d fechas próximas (última en FRED: %s)" % (label, len(found), days[-1] if days else "ninguna"))
+        except Exception as e:                                               # noqa: BLE001 - sin {e}: la URL de la excepción lleva la api_key
+            log("  ! calendario macro: %s: %s" % (label, type(e).__name__))
+    out.sort(key=lambda x: x["date"])
+    return out[:CAL_MAX]
 
 
 # ------------------------------------------------------------------------------------------------------------------------------

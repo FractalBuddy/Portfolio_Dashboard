@@ -386,54 +386,33 @@ def test_macro_no_usa_pares_stale_ni_fuera_de_rango(world, tmp_path):
     assert run.fx_usd() == {"USD": 1.0, "GBP": 1.3}
 
 
-def test_calendario_macro_solo_con_fred_y_filtrado(world, tmp_path, monkeypatch):
+def test_calendario_macro_una_peticion_por_publicacion(world, tmp_path, monkeypatch):
+    dates = {10: ["mañana", "2026-11-12", "2026-10-01"], 50: ["2026-11-06", "2027-03-05"]}
+
     class Res:
-        def raise_for_status(self): pass
-        def json(self): return {"release_dates": [
-            {"release_id": 10, "release_name": "Consumer Price Index", "date": "2026-11-12"},
-            {"release_id": 11, "release_name": "Something Irrelevant", "date": "2026-11-13"},
-            {"release_id": 50, "release_name": "Employment Situation", "date": "2026-11-06"},
-            {"release_id": 10, "release_name": "Consumer Price Index", "date": "2026-10-01"},      # pasada
-            {"release_id": 10, "release_name": "Consumer Price Index", "date": "mañana"},
-            {"release_id": 101, "release_name": "FOMC Press Release", "date": "2026-11-12"}]}      # FRED la fecha a diario: se ignora
+        def __init__(self, rid): self.rid = rid
+        def raise_for_status(self):
+            if self.rid == 53:
+                raise RuntimeError("clave=clave")                               # una publicación caída no quita las demás
+        def json(self): return {"release_dates": [{"release_id": self.rid, "date": d} for d in dates.get(self.rid, [])]}
+
     seen = []
-    monkeypatch.setattr(f2.requests, "get", lambda url, **k: seen.append((url, k)) or Res())
+    monkeypatch.setattr(f2.requests, "get", lambda url, **k: seen.append(url) or Res(k["params"]["release_id"]))
     assert f2.build_calendar(date(2026, 10, 26)) == []                          # sin clave: ni una petición
     assert seen == []
     monkeypatch.setattr(fm, "FRED_API_KEY", "clave")
     cal = f2.build_calendar(date(2026, 10, 26))
     assert cal == [{"date": "2026-11-06", "event": "US Employment Situation"}, {"date": "2026-11-12", "event": "US CPI"}]
-    monkeypatch.setattr(f2.requests, "get", lambda url, **k: (_ for _ in ()).throw(RuntimeError("clave=clave")))
-    assert f2.build_calendar(date(2026, 10, 26)) == []
+    assert len(seen) == len(f2.CAL_RELEASES) and all(u.endswith("/fred/release/dates") for u in seen)
 
 
 def test_las_decisiones_de_la_fed_salen_de_la_lista_oficial(monkeypatch):
     class Res:
         def raise_for_status(self): pass
-        def json(self): return {"release_dates": [{"release_name": "FOMC Press Release", "date": "2027-01-%02d" % d} for d in (4, 5, 6)]}
+        def json(self): return {"release_dates": []}
     monkeypatch.setattr(f2.requests, "get", lambda url, **k: Res())
     monkeypatch.setattr(fm, "FRED_API_KEY", "clave")
     assert f2.build_calendar(date(2027, 1, 4)) == [{"date": "2027-01-27", "event": "FOMC decision"}]
-
-
-def test_el_calendario_recorre_todas_las_paginas_de_fred(monkeypatch):
-    daily = [{"release_name": "Commercial Paper", "date": "2026-12-30"}] * 1000
-    last = [{"release_name": "Consumer Price Index", "date": "2027-01-13"}]
-    offsets = []
-
-    class Res:
-        def __init__(self, rows): self.rows = rows
-        def raise_for_status(self): pass
-        def json(self): return {"release_dates": self.rows}
-
-    def get(url, **k):
-        offsets.append(k["params"]["offset"])
-        return Res(daily if k["params"]["offset"] == 0 else last)
-
-    monkeypatch.setattr(f2.requests, "get", get)
-    monkeypatch.setattr(fm, "FRED_API_KEY", "clave")
-    cal = f2.build_calendar(date(2026, 12, 29))
-    assert {"date": "2027-01-13", "event": "US CPI"} in cal and offsets == [0, 1000]
 
 
 def test_noticias_usan_simbolos_codificados_y_el_campo_watchlist(world, tmp_path, monkeypatch):
