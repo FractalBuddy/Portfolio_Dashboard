@@ -182,4 +182,4 @@ faltan tres decisiones: que el cliente lea los trozos (contrato § 3), `MONOLITH
 
 Con los topes nuevos lo que manda a 1.000 ya no es un tope propio sino **el tiempo de Yahoo** (~9,3 min del presupuesto de 13 en el run diario y ~16 min
 el primer run de cada mes, que aplaza símbolos): ver `DISENO_ESCALA_V2.md` § 4 antes de pasar de ~600 filas.
-| 2026-12-30 (líneas europeas) | **pendiente** | — | 21 en `dormant`: la línea de origen de 20 empresas que solo estaban como ADR en USD, y `VUSA.AS`. Al activarlas, su ADR pasa a `dormant` (decisión del dueño, 30-12: una fila activa por empresa) |
+| 2026-12-30 (líneas europeas) | 21 de 21 `OK` | 21; sus 20 ADR pasan a `dormant` | Antes del cambio: 21 en `dormant`: la línea de origen de 20 empresas que solo estaban como ADR en USD, y `VUSA.AS`. Al activarlas, su ADR pasa a `dormant` (decisión del dueño, 30-12: una fila activa por empresa) |
