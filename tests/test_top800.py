@@ -3,7 +3,7 @@ import pathlib
 import re
 
 import feed_v2_common as c
-from registro_base import registro_sin_top800
+from registro_base import registro_sin_top800, EUROPEAS
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LID = "top800-mcap@2026-12-27"
@@ -30,7 +30,8 @@ def test_sin_duplicados_de_simbolo_nombre_ni_puesto():
     todas = c.load_registry(ROOT / "registry.json")
     filas = _nuevas()
     assert len({r["symbol"].upper() for r in todas}) == len(todas)
-    viejos = {r["name"].lower() for r in todas if LID not in (r.get("lists") or {})}
+    europeas = {x.split('"')[3] for x in EUROPEAS}   # repiten a propósito el nombre de su ADR, que pasa a dormant
+    viejos = {r["name"].lower() for r in todas if LID not in (r.get("lists") or {}) and r["symbol"] not in europeas}
     assert not [r["symbol"] for r in filas if r["name"].lower() in viejos]
     puestos = [r["lists"][LID] for r in filas]
     assert puestos == sorted(set(puestos)) and 1 <= puestos[0] and puestos[-1] <= 900
@@ -38,4 +39,4 @@ def test_sin_duplicados_de_simbolo_nombre_ni_puesto():
 
 def test_quitando_las_tandas_queda_el_registro_anterior():
     base = c.load_registry(registro_sin_top800())
-    assert len(base) == 358 and len(c.load_registry(ROOT / "registry.json")) == 358 + len(_nuevas())
+    assert len(base) == 358 and len(c.load_registry(ROOT / "registry.json")) == 358 + len(_nuevas()) + len(EUROPEAS)
