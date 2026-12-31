@@ -442,6 +442,7 @@ PATH_RES = {
     "crypto_hist_shard": re.compile(r"^crypto/h-manifest\.json$"),
     "altcoin": re.compile(r"^crypto/altcoin_season\.json$"),
     "macro": re.compile(r"^macro\.json$"),
+    "extras": re.compile(r"^extras\.json$"),
     "news": re.compile(r"^news\.json$"),
     "health": re.compile(r"^health\.json$"),
     "index_root": re.compile(r"^index-root\.json$"),
@@ -488,7 +489,7 @@ def classify_path(rel):
 # (10 años + latest + intradía) a ~120 B cada uno (~1,5 KB); 4 KB deja margen sin dejar pasar un trozo desbocado.
 MAX_BYTES = {
     "index": 180_000, "manifest": 1_700_000, "latest": 8_000, "daily": 90_000, "intraday": 60_000,
-    "crypto": 400_000, "macro": 250_000, "news": 120_000, "health": 200_000,
+    "crypto": 400_000, "extras": 150_000, "macro": 250_000, "news": 120_000, "health": 200_000,
     "manifest_root": 600_000, "manifest_shard": 4_000,
     # IMPL2: 400 puntos de ~33 B (~13 KB) por moneda; el trozo del grupo ~125 B por fichero (160 como mucho: ~20 KB); el índice ~150 B.
     "crypto_hist": 24_000, "crypto_hist_shard": 40_000, "altcoin": 2_000,

@@ -70,7 +70,7 @@ Qué cambia respecto al feed actual (auditoría 08, BE-01..BE-09):
 | | Feed actual (`update-data.yml`) | Feed v2 (`publish-feed-v2.yml`) |
 |---|---|---|
 | Publicación | rama `data` (force-push) + jsDelivr | GitHub Pages con `actions/deploy-pages` (artefacto; **ningún commit a ninguna rama**) |
-| Forma | un `data.json` de ~10 MB | un fichero por símbolo: `index.json`, `s/<SYM>/latest.json`, `s/<SYM>/d/<AAAA>.json`, `s/<SYM>/i.json`, `crypto/latest.json`, `macro.json`, `news.json`, `health.json`, `manifest.json` (formato 1) y, aditivo, `manifest-root.json` + `s/<SYM>/manifest.json` (formato 2, por trozos; contrato §3); desde IMPL2, también aditivos, `s/<SYM>/p.json` (estadísticas de acciones), `crypto/h/<id>.json` + `crypto/h-manifest.json` (historial cripto propio) y `crypto/altcoin_season.json` (en sombra) |
+| Forma | un `data.json` de ~10 MB | un fichero por símbolo: `index.json`, `s/<SYM>/latest.json`, `s/<SYM>/d/<AAAA>.json`, `s/<SYM>/i.json`, `crypto/latest.json`, `macro.json`, `news.json`, `extras.json` (lo que solo daba v1; contrato §3), `health.json`, `manifest.json` (formato 1) y, aditivo, `manifest-root.json` + `s/<SYM>/manifest.json` (formato 2, por trozos; contrato §3); desde IMPL2, también aditivos, `s/<SYM>/p.json` (estadísticas de acciones), `crypto/h/<id>.json` + `crypto/h-manifest.json` (historial cripto propio) y `crypto/altcoin_season.json` (en sombra) |
 | Contenido | llevaba `your_funds` y listas del dueño (ya no, desde el cierre del corte) | **genérico**: `registry.json` (358 filas públicas y neutras: 357 activas —339 de Yahoo y 18 cripto— y `ROG.SW` en `dormant`; tras la activación del tramo 1 del 14-12-2026, ver `docs/AMPLIAR_UNIVERSO.md`). Lo del dueño va a Supabase |
 | Divisa | `price` sin divisa | `currency` + `unit` (+ `price_unit_divisor`) explícitos; `GBp` ≠ `GBP`; sin divisa/unidad verificada no se publica |
 | Histórico | `max` entero en cada run | **incremental**: ~1 mes por símbolo y run, fusionado por fecha; los años cerrados no se reescriben |
@@ -265,7 +265,7 @@ cachés (jsDelivr) o forks no se pueden recuperar.
 
 1. El dashboard lee de v2 (equivalencias en el contrato) y los datos propios de Supabase. **Hecho en el backend (bloque H1):** v1 ya no publica `your_funds` ni `news.positions` con contenido; el cliente
    (build ≥ 28b) los ignora.
-2. Queda por borrar `update-data.yml`, la rama `data`, `sanity_check.py` y sus tests, y de `fetch_market_data.py` las listas de nicho de `STOCKS` y las funciones de v1 que v2 no usa. **El módulo se queda**:
+2. Queda por borrar `update-data.yml`, la rama `data`, `sanity_check.py` y sus tests, y de `fetch_market_data.py` las listas de nicho de `STOCKS` y las funciones de v1 que v2 no usa (ojo: `extras_v2.py` usa sus listas `STOCKS`, `FUNDS`, `COUNTRY_HEATMAP`, `SECTOR_HEATMAP` y, vía `hold_jumps`, la regla de continuidad de `sanity_check.py`). **El módulo se queda**:
    `feed_v2.py` reutiliza su lógica de Yahoo, FRED, CoinGecko, RSS e iShares (y `personal_v2.py`, la de iShares). Los tests que comprobaban que el registro público no lleva nada del dueño ya no leen listas del código.
    La lista privada (proxies de sus fondos, cripto idiosincrática) **no está en el repo** ni como huella: `tests/test_privacidad_lista_privada.py` la lee del secreto
    de Actions `PRIVATE_DENYLIST` (o de una variable de entorno local con ese nombre; entradas separadas por comas) y barre todo el árbol. Sin el secreto (PR de forks,
