@@ -59,6 +59,8 @@ STALE_BAR_DAYS = fm.STALE_BAR_DAYS # última barra más vieja que esto = el prec
 STALE_CARRY_MAX_DAYS = fm.STALE_CARRY_MAX_DAYS
 REBASE_TOLERANCE = 0.02            # el pasado guardado difiere >2 % (mediana) del que da Yahoo ahora: split/ajuste => se baja entero otra vez
 MIN_OVERLAP = 3                    # fechas comunes mínimas para juzgar el rebase
+WITHDRAWN_DAYS = 20                # solo se revisan las barras guardadas de estos últimos días (lo que cubre la descarga de 1 mes)
+MAX_WITHDRAWN = 2                  # más días retirados que estos = descarga rara: no se borra nada
 GLOBAL_OUTAGE_RATIO = 0.5          # si falla más de la mitad de lo intentado (con ≥10 intentos) es Yahoo, no los símbolos: nadie se penaliza
 MAX_DROPPED_BARS = 3               # barras descartadas (precio no finito o <= 0) que se toleran por símbolo en todo su histórico...
 MAX_DROPPED_FRACTION = 0.01        # ...y como fracción de sus barras: por encima, los datos del símbolo se consideran sospechosos y NO se publica
@@ -264,6 +266,18 @@ def rebase_ratio(old, new):
     return statistics.median(ratios) if len(ratios) >= MIN_OVERLAP else None
 
 
+def withdrawn_days(old, new, df, today):
+    """Fechas guardadas que Yahoo dio y ya no trae de ninguna forma (p. ej. una barra inventada en un festivo). Solo dentro de la descarga (con barras
+    antes y después) y recientes. Un día que viene como fila sin precio (attrs["null_days"]) sigue siendo una sesión: se conserva. Sin esa lista no se juzga."""
+    blank = df.attrs.get("null_days")
+    if blank is None or not new:
+        return set()
+    seen = set(blank) | {i.strftime("%Y-%m-%d") for i in df.index}
+    since = (today - timedelta(days=WITHDRAWN_DAYS)).isoformat()
+    gone = {b["d"] for b in old if max(new[0]["d"], since) < b["d"] < new[-1]["d"] and b["d"] not in seen}
+    return gone if len(gone) <= MAX_WITHDRAWN else set()
+
+
 def year_doc(sym, entry, year, bars):
     return {"schema": c.SCHEMA, "s": sym, "y": year, "currency": entry["currency"], "unit": entry["unit"],
             "d": [b["d"] for b in bars], "o": [b["o"] for b in bars], "h": [b["h"] for b in bars],
@@ -430,7 +444,7 @@ class Run:
     # -- Yahoo ---------------------------------------------------------------------------------------------------------------
     def yf(self, sym, period):
         self.yahoo_calls += 1
-        return fm.yf_history(sym, period=period, interval="1d", auto_adjust=False)
+        return fm.yf_history(sym, period=period, interval="1d", auto_adjust=False, keepna=True)
 
     def yahoo_dead(self):
         """¿Hay que dejar de pedir a Yahoo en este run? (429 sostenido, presupuesto de tiempo)"""
@@ -536,6 +550,10 @@ class Run:
                 df, new, dropped, recent, rewrite_all = df2, new2, dropped2, [], True
                 self.problems["rebased"].append(sym)
         self.splits_seen[sym] = sp.from_history(df)
+        gone = withdrawn_days(recent, new, df, self.today)
+        if gone:
+            log("  ~ %s: Yahoo ya no trae %s: se quita" % (sym, ", ".join(sorted(gone))))
+            recent = [b for b in recent if b["d"] not in gone]
         merged = merge_bars(recent, new)
         # AU-06: picos aislados (un tick roto que vuelve al nivel anterior) y huecos de más de un año dentro de la serie. Un pico se descarta como una barra
         # con cierre <= 0 (se anota con motivo `spike` y cuenta para el tope de abajo); así no llega nunca a un año cerrado, que luego no se reescribe.

@@ -176,7 +176,8 @@ def test_la_referencia_1mo_es_la_del_fetch_v2_de_hoy():
     import feed_v2
     assert feed_v2.period_for_gap(1) == feed_v2.period_for_gap(20) == px.V2_PERIOD == "1mo"
     src = open(os.path.join(ROOT, "scripts", "feed_v2.py"), encoding="utf-8").read()
-    assert 'return fm.yf_history(sym, period=period, interval="1d", auto_adjust=False)' in src
+    # REQUISITO CAMBIADO (fiabilidad de datos): v2 pide además keepna=True. No cambia la petición a Yahoo, solo qué filas devuelve yfinance.
+    assert 'return fm.yf_history(sym, period=period, interval="1d", auto_adjust=False, keepna=True)' in src
     assert px.REFERENCES == (("max", {}), ("1mo", {"auto_adjust": False}))
 
 

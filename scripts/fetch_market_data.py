@@ -333,8 +333,10 @@ def yf_history(symbol, tries=3, **kw):
         try:
             _yf_pace()
             tk = yf.Ticker(symbol)
-            hist = tk.history(**kw)
+            hist = raw = tk.history(**kw)
             hist = _drop_phantom_bars(hist.dropna(subset=["Close"]))
+            if kw.get("keepna"):    # filas que Yahoo trae sin precio: la sesión existe (no es lo mismo que un día que ya no trae)
+                hist.attrs["null_days"] = [d.strftime("%Y-%m-%d") for d in raw.index[raw["Close"].isna()]] if len(raw) else []
             _yf_ok()
             if not hist.empty:
                 _YF_FAIL_STREAK = 0
