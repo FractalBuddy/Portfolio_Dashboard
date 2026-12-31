@@ -70,8 +70,12 @@ def test_el_registro_publico_no_lleva_nada_del_dueno(reg):
     in_reg = {r["symbol"] for r in reg}
     # Decisión del dueño (27-12): una empresa que está entre las 800 mayores entra por tamaño, aunque estuviera en la lista de nicho.
     niche -= {r["symbol"] for r in reg if any(k.startswith("top800-mcap@") for k in r.get("lists") or {})}
-    assert niche and not (niche & in_reg)
-    assert len(in_reg & {s for s, _ in fm.STOCKS}) < len(fm.STOCKS)      # el registro no es el universo v1 copiado
+    # Decisión del dueño (31-12): IPGP, NOVT, AMS.SW, AMP.MC y NXT.MC entran en el registro para conservar el histórico de detalle cuando el
+    # dashboard deje de leer el feed v1. Ya eran públicas (fetch_market_data.STOCKS y extras.json). Cualquier otra de nicho sigue fuera.
+    niche -= {"IPGP", "NOVT", "AMS.SW", "AMP.MC", "NXT.MC"}
+    assert not (niche & in_reg)
+    # REQUISITO CAMBIADO (31-12): con esas cinco, todas las acciones de v1 tienen ya fila; lo que se comprueba es que el registro no es una copia de v1.
+    assert len(in_reg - {s for s, _ in fm.STOCKS}) > len(fm.STOCKS)
 
 
 # ------------------------------------------------------------------ símbolo

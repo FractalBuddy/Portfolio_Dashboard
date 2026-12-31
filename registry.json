@@ -965,7 +965,12 @@
 {"symbol":"BARC.L","kind":"yahoo","name":"Barclays","currency":"GBp","unit":"subunit","tier":"warm","status":"active","fail_streak":0,"country":"GB"},
 {"symbol":"NWG.L","kind":"yahoo","name":"NatWest Group","currency":"GBp","unit":"subunit","tier":"warm","status":"active","fail_streak":0,"country":"GB"},
 {"symbol":"ALC.SW","kind":"yahoo","name":"Alcon","currency":"CHF","unit":"currency","tier":"warm","status":"active","fail_streak":0,"country":"CH"},
-{"symbol":"VUSA.AS","kind":"yahoo","name":"Vanguard S&P 500 UCITS ETF (Dist)","currency":"EUR","unit":"currency","tier":"warm","status":"active","fail_streak":0}
+{"symbol":"VUSA.AS","kind":"yahoo","name":"Vanguard S&P 500 UCITS ETF (Dist)","currency":"EUR","unit":"currency","tier":"warm","status":"active","fail_streak":0},
+{"symbol":"IPGP","kind":"yahoo","name":"IPG Photonics","currency":"USD","unit":"currency","tier":"warm","status":"active","fail_streak":0,"country":"US"},
+{"symbol":"NOVT","kind":"yahoo","name":"Novanta","currency":"USD","unit":"currency","tier":"warm","status":"active","fail_streak":0,"country":"US"},
+{"symbol":"AMS.SW","kind":"yahoo","name":"ams OSRAM","currency":"CHF","unit":"currency","tier":"warm","status":"active","fail_streak":0,"country":"AT"},
+{"symbol":"AMP.MC","kind":"yahoo","name":"Amper","currency":"EUR","unit":"currency","tier":"warm","status":"active","fail_streak":0,"country":"ES"},
+{"symbol":"NXT.MC","kind":"yahoo","name":"Nueva Expresión Textil (Nextil)","currency":"EUR","unit":"currency","tier":"warm","status":"active","fail_streak":0,"country":"ES"}
 ],
 "lists":{
 "top50-mcap@2026-11-27":{"source":"https://companiesmarketcap.com/","as_of":"2026-11-27","size":50,"symbols":[
