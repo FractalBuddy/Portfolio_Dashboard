@@ -315,7 +315,8 @@ MACRO_SPEC = obj({
                                  required={"value"}),
         "stock_fear_greed": obj(_MOOD_SUB, required={"value"}), "market_momentum": obj(_MOOD_SUB, required={"value"}),
         "junk_bond_demand": obj(_MOOD_SUB, required={"value"}), "safe_haven_demand": obj(_MOOD_SUB, required={"value"}),
-        "put_call": obj({**_MOOD_SUB, "ratio": number(0, 100)}, required={"value"})}, required=set()),
+        "put_call": obj({**_MOOD_SUB, "ratio": number(0, 100)}, required={"value"}),
+        "altcoin_season": lambda v, ctx: ALTCOIN_V1(v, ctx)}, required=set()),
     "calendar": seq(obj({"date": day(future_ok=True), "event": text(80)}), 40)})
 NEWS_SPEC = obj({
     "schema": SCHEMA_V, "generated_at": stamp, "general": seq(obj(_ITEM_NEWS), 30),
@@ -416,7 +417,53 @@ PROFILE_SPEC = obj({
     "calendar": obj({k: integer(PROFILE_EPOCH_MIN, 2**40) for k in ("earningsTimestamp", "earningsTimestampStart", "earningsTimestampEnd",
                                                                     "exDividendDate", "dividendDate")}, required=set())},
     required={"schema", "s", "as_of"})
-SPECS = {"index": INDEX_SPEC, "latest": LATEST_SPEC, "crypto": CRYPTO_SPEC, "macro": MACRO_SPEC, "news": NEWS_SPEC, "health": HEALTH_SPEC,
+# extras.json: lo que hasta ahora solo daba el feed v1 (data.json), con la MISMA forma y los mismos cálculos (extras_v2.py llama a las funciones de v1).
+# El generador valida cada entrada con estos mismos comprobadores antes de escribirla.
+_PCTS = number(-1e7, 1e7, nullable=True)
+_PRICE_ROW = {"symbol": symbol, "name": text(c.MAX_NAME_LEN), "region": text(40), "price": number(1e-9, 1e9, positive=True), "change_pct": _PCTS,
+              "change_pct_7d": _PCTS, "volume_ratio": number(0, 1e7, nullable=True), "sparkline": seq(number(-1e9, 1e9), 12),
+              "currency": text(4, c.CURRENCY_RE), "price_unit_divisor": integer(1, 100), "as_of": day(), **_STALE_N}
+EXTRA_ROW = obj(_PRICE_ROW, required={"symbol", "name", "price", "sparkline"})
+_BIG = number(-1e17, 1e17)
+FUNDAMENTALS = obj({
+    "sector": text(80), "industry": text(80), "cap_currency": text(3, _FX_CCY_RE), "financial_currency": text(3, _FX_CCY_RE), "profile_as_of": day(),
+    "employees": integer(0, 10**7), "analyst_count": integer(0, 1000),
+    **{k: _BIG for k in ("market_cap", "enterprise_value", "ebitda", "total_cash", "total_debt", "free_cashflow", "market_cap_usd")},
+    **{k: number(-1e9, 1e9) for k in ("pe_trailing", "pe_forward", "ev_ebitda", "peg", "ps", "pb", "ev_revenue", "profit_margin", "operating_margin",
+                                      "gross_margin", "revenue_growth", "roe", "quarterly_earnings_growth", "beta", "insiders_pct",
+                                      "dividend_yield", "dividend_rate", "dividend_5y_avg", "target_mean", "recommendation_mean", "fcf_yield")}},
+    required=set())
+_RETURNS = mapping(re.compile(r"^(?:\d{4}|ytd|\d{1,2}y|12m)$"), number(-1e6, 1e6, nullable=True), 16)
+FUND_EXTRA = obj({
+    "facts": obj({**{k: text(160) for k in ("class_launch_date", "class_inception_date", "fund_launch_date", "class_aum", "fund_aum", "benchmark",
+                                            "management_company", "morningstar_category", "base_currency", "share_class_currency", "use_of_income",
+                                            "structure", "methodology", "domicile")},
+                  **{k: number(0, 100) for k in ("ongoing_charges_pct", "management_fee_pct", "performance_fee_pct", "initial_charge_pct")},
+                  "holdings": integer(0, 10**6)}, required=set()),
+    "analytics": obj({"annual_returns": _RETURNS, "period_returns": _RETURNS, "volatility": _RETURNS}, required=set())}, required=set())
+BENCH_POINT = obj({"date": day(), "close": number(1e-9, 1e9, positive=True)})
+STAKING_ENTRY = obj({"apr": number(0, 50, positive=True), "apr_sma7": number(0, 50, positive=True), "as_of": integer(0, 4_102_444_800),
+                     "source": text(20), **_STALE_N}, required={"apr", "as_of", "source"})
+ALTCOIN_V1 = obj({"value": integer(0, 100), "outperforming": integer(0, 100), "total": integer(0, 100), "window_days": integer(1, 366),
+                  "btc_change_pct": number(-1000, 1e6), "source": text(30), **_STALE_N}, required={"value", "outperforming", "total"})
+_opt_stamp = lambda v, ctx: None if v is None else stamp(v, ctx)                                             # noqa: E731
+EXTRAS_SPEC = obj({
+    "schema": SCHEMA_V, "generated_at": stamp,
+    "refreshed": obj({"profiles": _opt_stamp, "funds": _opt_stamp, "altcoin": _opt_stamp}),
+    "heatmap": seq(EXTRA_ROW, 40), "sector_heatmap": seq(EXTRA_ROW, 20), "stocks": seq(EXTRA_ROW, 60),
+    "benchmarks": obj({"sp500": seq(BENCH_POINT, 120), "msci_world": seq(BENCH_POINT, 120)}, required=set()),
+    "staking": obj({"eth_lido": STAKING_ENTRY}, required=set()),
+    "fundamentals": mapping(c.SYMBOL_RE, FUNDAMENTALS, 80),
+    "fx_usd": mapping(_FX_CCY_RE, number(1e-4, 1e4, positive=True), 40),
+    "funds": mapping(c.SYMBOL_RE, FUND_EXTRA, 20),
+    "health": obj({"stale_symbols": seq(symbol, 100), "fx_stale": seq(text(3, _FX_CCY_RE), 40), "held": seq(symbol, 60),
+                   "profiles": obj({k: integer(0, 10**6, nullable=True) for k in (
+                       "stocks", "with_data", "fresh", "reused", "valuation_table", "valuation_table_nocap", "valuation_from_info",
+                       "valuation_currency_mismatch", "valuation_currency_unknown", "oldest_days", "older_than_7d")}, required=set())},
+                  required={"stale_symbols", "fx_stale", "profiles"})})
+
+
+SPECS = {"extras": EXTRAS_SPEC, "index": INDEX_SPEC, "latest": LATEST_SPEC, "crypto": CRYPTO_SPEC, "macro": MACRO_SPEC, "news": NEWS_SPEC, "health": HEALTH_SPEC,
          "manifest": MANIFEST_SPEC, "manifest_root": MANIFEST_ROOT_SPEC, "manifest_shard": MANIFEST_SHARD_SPEC,
          "crypto_hist_shard": CRYPTO_HIST_SHARD_SPEC, "altcoin": ALTCOIN_SPEC}
 
@@ -830,6 +877,9 @@ def check_continuity(site, prev, new_manifest_files, latest_new, ctx, splits=Non
     prev_total = sum(v.get("bytes", 0) for rel, v in prev_files.items() if isinstance(v, dict) and not pruned(rel))
     if prev_total and new_total < MIN_SIZE_RATIO_VS_PREV * prev_total:
         ctx.regress("el sitio pesa %d bytes, menos del %d %% del anterior (%d)" % (new_total, int(MIN_SIZE_RATIO_VS_PREV * 100), prev_total))
+    # extras.json (lo que el dashboard ya no baja de v1) no desaparece una vez publicado; se mira en el manifiesto (el job publish no lo descarga)
+    if "extras.json" in prev_files and "extras.json" not in new_manifest_files:
+        ctx.regress("extras.json estaba publicado y ha desaparecido")
     # símbolos que desaparecen
     prev_syms = {m.group(1) for rel in prev_files for m in [c.PATH_RES["latest"].match(rel)] if m}
     index = getattr(ctx, "index", None) or _try_json(os.path.join(site, "index.json")) or {}

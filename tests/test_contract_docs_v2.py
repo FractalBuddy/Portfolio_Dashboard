@@ -73,7 +73,10 @@ def examples(world, tmp_path, monkeypatch):
     health = jl(site, "health.json")
     latest = jl(site, "s/SWDA.L/latest.json")
     latest["sparkline"] = latest["sparkline"][-5:]          # (el real lleva 30; el último es siempre `price`)
+    extras, extras_macro = extras_example(world, tmp_path, monkeypatch)
     return {
+        "extras": extras,
+        "extras_altcoin": extras_macro,
         "index": cut(jl(site, "index.json"), 3, ("symbols",)),
         "index_root": jl(site, "index-root.json"),
         "index_shard": cut(jl(site, "index/000.json"), 2, ("symbols",)),
@@ -97,6 +100,27 @@ def examples(world, tmp_path, monkeypatch):
         "watch": watch,
         "payload": payload,
     }
+
+
+def extras_example(world, tmp_path, monkeypatch):
+    """extras.json y el `altcoin_season` de macro.json, generados con las funciones de v1 sobre el mundo sintético (datos inventados)."""
+    import fetch_market_data as fm
+    import test_extras_v2 as tx
+    monkeypatch.setattr(fm, "datetime", tx._Clock)
+    monkeypatch.setattr(fm, "fetch_ishares_fund_facts", lambda url: dict(tx.FACTS))
+    monkeypatch.setattr(fm, "STAKING_PROVIDERS", {"eth_lido": lambda: dict(tx.LIDO)})
+    monkeypatch.setattr(fm, "build_altcoin_season", lambda prev=None: dict(tx.ALT))
+    monkeypatch.setattr(fm.time, "sleep", lambda s: None)
+    world.end = date(2026, 10, 23)
+    world.infos.update({"AAPL": tx.INFO, "IPGP": tx.INFO})
+    world.decl.pop("IPGP", None)
+    out, _ = gen(tmp_path, "extras", extras=tx.SPEC)
+    doc = jl(out, "extras.json")
+    doc["benchmarks"] = {k: v[-2:] for k, v in doc["benchmarks"].items()}
+    doc["heatmap"] = doc["heatmap"][:1]
+    funds = doc["funds"]["SWDA.L"]["analytics"]
+    funds["annual_returns"] = dict(list(funds["annual_returns"].items())[-2:])
+    return doc, jl(out, "macro.json")["market_mood"]["altcoin_season"]
 
 
 def profile_example():
@@ -130,6 +154,7 @@ def test_los_ejemplos_pasan_los_validadores_de_esquema(examples):
                     ("manifest_root", sc.MANIFEST_ROOT_SPEC), ("manifest_shard", sc.MANIFEST_SHARD_SPEC), ("crypto_hist", sc.CRYPTO_HIST_SPEC),
                     ("altcoin", sc.ALTCOIN_SPEC), ("crypto_hist_shard", sc.CRYPTO_HIST_SHARD_SPEC)):
         assert spec(examples[k], ctx) is None, k
+    assert sc.EXTRAS_SPEC(examples["extras"], ctx) is None and sc.ALTCOIN_V1(examples["extras_altcoin"], ctx) is None
     assert examples["altcoin"]["status"] == "ok" and "crypto_history" in examples["health"]
     hctx = sc.Ctx(REG, date(2026, 10, 27))
     sc.check_crypto_hist_doc(examples["crypto_hist"], "crypto/h/bitcoin.json", hctx)

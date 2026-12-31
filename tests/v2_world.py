@@ -13,7 +13,7 @@ import fetch_market_data as fm
 
 NOW = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc)            # lunes
 END = date(2026, 10, 23)                                              # último viernes: última barra «de ayer»
-PERIOD_DAYS = {"1mo": 30, "3mo": 92, "6mo": 183, "1y": 365, "5y": 1826, "10y": 3652}
+PERIOD_DAYS = {"8d": 12, "90d": 130, "max": 3652, "1mo": 30, "3mo": 92, "6mo": 183, "1y": 365, "5y": 1826, "10y": 3652}
 
 
 def mk(sym, unit="currency", cur="USD", tier="hot", kind="yahoo", name=None, status="active"):
@@ -91,6 +91,8 @@ def fake_chart(cid, days=365, end=NOW):
 
 def install_world(monkeypatch):
     import crypto_history as ch
+    import extras_v2 as ex
+    monkeypatch.setattr(ex, "v1_spec", lambda: None)      # main() sin las listas de v1 (iShares, Lido...); test_extras_v2 las pone, sintéticas
     w = World()
     w.chart_calls = []
 

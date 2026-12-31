@@ -21,6 +21,7 @@ https://<usuario>.github.io/<repo>/v2/s/<SYM>/p.json           estadísticas de 
 https://<usuario>.github.io/<repo>/v2/crypto/latest.json        top 250 de CoinGecko
 https://<usuario>.github.io/<repo>/v2/crypto/h/<id>.json        historial diario propio de una moneda (IMPL2, ~75 monedas)  (≤ ~14 KB)
 https://<usuario>.github.io/<repo>/v2/crypto/altcoin_season.json  altcoin season calculado con ese historial (IMPL2, en sombra)
+https://<usuario>.github.io/<repo>/v2/extras.json               lo que solo daba v1: mapas de calor, referencias, staking, fundamentales, ETF
 https://<usuario>.github.io/<repo>/v2/macro.json                FX, tipos, IPC, VIX, Fear & Greed, calendario
 https://<usuario>.github.io/<repo>/v2/news.json                 titulares (campo `watchlist`, no `positions`)
 https://<usuario>.github.io/<repo>/v2/health.json               salud del run y estado de cada símbolo
@@ -545,7 +546,21 @@ dashboard sigue leyendo el de v1; el log del run imprime los dos lado a lado cua
 ### `macro.json`
 `fx_usd`: USD por 1 unidad de cada divisa (sale de los pares del registro). `rates`/`cpi`: FRED (solo con `FRED_API_KEY`; si falla se reutiliza lo anterior con `stale`).
 `market_mood`: VIX, Fear & Greed de bolsa y cripto (cada entrada puede llevar `stale`). `calendar`: próximas publicaciones macro de EE. UU. (FRED, mejor esfuerzo; puede estar vacío).
-No incluye el índice de altcoins ni el staking de v1.
+`market_mood.altcoin_season` es **el de v1** (misma función: CoinGecko + cambio a 90 días de Yahoo), recalculado como mucho cada 5,5 h; puede no estar.
+El staking y el resto de lo que solo daba v1 está en `extras.json`.
+
+<!-- ejemplo:extras_altcoin -->
+```json
+{
+  "value": 49,
+  "outperforming": 23,
+  "total": 47,
+  "window_days": 90,
+  "btc_change_pct": -4.2,
+  "source": "coingecko+yahoo"
+}
+```
+<!-- /ejemplo -->
 
 <!-- ejemplo:macro -->
 ```json
@@ -611,6 +626,222 @@ No incluye el índice de altcoins ni el staking de v1.
       "event": "FOMC decision"
     }
   ]
+}
+```
+<!-- /ejemplo -->
+
+### `extras.json` (aditivo: lo que hasta ahora solo daba v1)
+Un fichero global, en los dos manifiestos (`files`). Cada sección sale de la **misma función** de `fetch_market_data.py` que usa v1, con sus nombres de campo y sus
+convenciones (precios redondeados a 4 decimales, `history` de Yahoo ajustado por dividendos en la analítica y los índices de referencia).
+
+| Clave | Contenido | Cadencia |
+|---|---|---|
+| `heatmap`, `sector_heatmap` | filas de v1 (`heatmap` lleva `region`); `sparkline` de 8 sesiones; `stale`/`stale_since` | cada run |
+| `stocks` | fila de precio de v1 **solo** de las acciones de v1 que el registro no publica (fuera de él o `dormant`). Sin `history` ni `intraday` | cada run |
+| `benchmarks` | `sp500` (`^GSPC`) y `msci_world` (`URTH`): 90 días `{date, close}` | cada run |
+| `staking` | `eth_lido`: `apr`, `apr_sma7`, `as_of` (epoch), `source`, `stale` | cada run |
+| `fundamentals` | por símbolo, los campos de fundamentales que v1 pone en `stocks[]` (incluidos `market_cap_usd`, `fcf_yield`, `dividend_yield`, `profile_as_of`). Campo ausente = no aparece | ≥ 5,5 h |
+| `funds` | por símbolo, `facts` y `analytics` de los ETF de v1 | ≥ 5,5 h |
+| `fx_usd` | tipos usados para `market_cap_usd`/`fcf_yield` (no sustituye a `macro.fx_usd`) | con `fundamentals` |
+| `health` | `stale_symbols` (de las filas de este fichero), `fx_stale`, `profiles` (mismas claves que `health.profiles` de v1) y, si los hay, `held` | cada run |
+| `refreshed` | marca del último refresco de `profiles`, `funds` y `altcoin` (o `null`) | |
+
+El cliente une `fundamentals[s]` y `funds[s]` a la fila de `s`. `s/<SYM>/p.json` es otra cosa (todo el registro, semanal, convenciones distintas).
+
+<!-- ejemplo:extras -->
+```json
+{
+  "schema": 2,
+  "generated_at": "2026-10-26T12:00:00Z",
+  "refreshed": {
+    "profiles": "2026-10-26T12:00:00Z",
+    "funds": "2026-10-26T12:00:00Z",
+    "altcoin": "2026-10-26T12:00:00Z"
+  },
+  "heatmap": [
+    {
+      "symbol": "SPY",
+      "name": "United States",
+      "price": 219.121,
+      "change_pct": -0.06,
+      "change_pct_7d": -1.07,
+      "volume_ratio": 1.0,
+      "sparkline": [
+        221.4878,
+        221.1903,
+        220.9087,
+        220.6432,
+        220.394,
+        219.7463,
+        219.5642,
+        219.3992,
+        219.2514,
+        219.121
+      ],
+      "currency": "USD",
+      "price_unit_divisor": 1,
+      "as_of": "2026-10-23",
+      "region": "Americas"
+    }
+  ],
+  "sector_heatmap": [
+    {
+      "symbol": "XLK",
+      "name": "Technology",
+      "price": 359.7913,
+      "change_pct": -0.06,
+      "change_pct_7d": -1.07,
+      "volume_ratio": 1.0,
+      "sparkline": [
+        363.6775,
+        363.189,
+        362.7266,
+        362.2907,
+        361.8816,
+        360.8181,
+        360.519,
+        360.2481,
+        360.0054,
+        359.7913
+      ],
+      "currency": "USD",
+      "price_unit_divisor": 1,
+      "as_of": "2026-10-23"
+    }
+  ],
+  "stocks": [
+    {
+      "symbol": "IPGP",
+      "name": "IPG Photonics",
+      "price": 130.7512,
+      "change_pct": -0.06,
+      "change_pct_7d": -1.07,
+      "volume_ratio": 1.0,
+      "sparkline": [
+        132.1635,
+        131.986,
+        131.8179,
+        131.6595,
+        131.5108,
+        131.1244,
+        131.0157,
+        130.9172,
+        130.829,
+        130.7512
+      ],
+      "currency": "USD",
+      "price_unit_divisor": 1,
+      "as_of": "2026-10-23"
+    }
+  ],
+  "benchmarks": {
+    "sp500": [
+      {
+        "date": "2026-10-22",
+        "close": 151.5812
+      },
+      {
+        "date": "2026-10-23",
+        "close": 151.4911
+      }
+    ],
+    "msci_world": [
+      {
+        "date": "2026-10-22",
+        "close": 321.2078
+      },
+      {
+        "date": "2026-10-23",
+        "close": 321.0168
+      }
+    ]
+  },
+  "staking": {
+    "eth_lido": {
+      "apr": 2.3,
+      "apr_sma7": 2.2,
+      "as_of": 1793016000,
+      "source": "lido"
+    }
+  },
+  "fundamentals": {
+    "AAPL": {
+      "sector": "Technology",
+      "industry": "Consumer Electronics",
+      "market_cap": 3000000000000,
+      "cap_currency": "USD",
+      "pe_trailing": 30.5,
+      "free_cashflow": 100000000000,
+      "financial_currency": "USD",
+      "dividend_yield": 0.5,
+      "dividend_rate": 1.0,
+      "profile_as_of": "2026-10-26",
+      "market_cap_usd": 3000000000000,
+      "fcf_yield": 3.33
+    },
+    "IPGP": {
+      "sector": "Technology",
+      "industry": "Consumer Electronics",
+      "market_cap": 3000000000000,
+      "cap_currency": "USD",
+      "pe_trailing": 30.5,
+      "free_cashflow": 100000000000,
+      "financial_currency": "USD",
+      "dividend_yield": 0.5,
+      "dividend_rate": 1.0,
+      "profile_as_of": "2026-10-26",
+      "market_cap_usd": 3000000000000,
+      "fcf_yield": 3.33
+    }
+  },
+  "fx_usd": {
+    "USD": 1.0
+  },
+  "funds": {
+    "SWDA.L": {
+      "facts": {
+        "ongoing_charges_pct": 0.2,
+        "domicile": "Ireland",
+        "holdings": 1200,
+        "fund_aum": "USD 1.00 bn"
+      },
+      "analytics": {
+        "annual_returns": {
+          "2025": 11.01,
+          "2026": -12.68
+        },
+        "period_returns": {
+          "ytd": -12.46,
+          "1y": -16.58,
+          "2y": -5.25,
+          "3y": -10.16,
+          "5y": -2.36
+        },
+        "volatility": {
+          "12m": 4.74,
+          "3y": 4.88,
+          "5y": 4.89
+        }
+      }
+    }
+  },
+  "health": {
+    "stale_symbols": [],
+    "fx_stale": [],
+    "profiles": {
+      "stocks": 2,
+      "with_data": 2,
+      "fresh": 2,
+      "reused": 0,
+      "valuation_table": 0,
+      "valuation_table_nocap": 0,
+      "valuation_from_info": 2,
+      "valuation_currency_mismatch": 0,
+      "valuation_currency_unknown": 0,
+      "oldest_days": 0,
+      "older_than_7d": 0
+    }
+  }
 }
 ```
 <!-- /ejemplo -->
@@ -1172,15 +1403,17 @@ Supabase y lo escribe el backend con dos RPC. El árbol actual del repo no conti
 
 | v1 (`data.json`, rama `data`) | v2 |
 |---|---|
-| `indices`, `stocks`, `funds`, `commodities`, `forex`, `heatmap`, `sector_heatmap` (filas con `price`, `change_pct`...) | `index.json` + `s/<SYM>/latest.json` (cada símbolo es independiente; los mapas de calor se montan con los símbolos que quiera el cliente) |
+| `indices`, `stocks`, `funds`, `commodities`, `forex` (filas con `price`, `change_pct`...) | `index.json` + `s/<SYM>/latest.json`; las acciones de v1 que el registro no publica, `extras.stocks` |
+| `heatmap`, `sector_heatmap`, `benchmarks` | `extras.json`, mismas claves |
+| `funds[].facts`, `funds[].analytics` | `extras.funds[s]` |
 | `price` sin divisa, `price_unit_divisor` solo si Yahoo la informa | `currency` + `unit` + `price_unit_divisor` siempre |
 | `history` (objetos con `date/close/open/high/low/volume`, `max` reducido a mensual) | `s/<SYM>/d/<AAAA>.json` en columnas, 10 años diarios |
 | `intraday` (`time`/`close`) + `intraday_tz` | `s/<SYM>/i.json` (`t`/`c` + `tz`), solo hot |
 | `your_funds` (ISIN, NAV, facts, analytics) — **v1 ya no lo publica** | **datos propios** (§5): `funds` del payload; `analytics` y `history` los calcula el cliente con `series` del proxy (histórico largo, a reescalar al NAV) |
 | `news.positions` — **v1 lo deja vacío** | `news.watchlist` |
 | `rates`, `cpi`, `cpi_meta`, `market_mood` (sin altcoin), `fx_usd` | `macro.json` (mismas claves) |
-| `market_mood.altcoin_season` | **en sombra** (IMPL2): `crypto/altcoin_season.json`, misma definición con historial propio de CoinGecko (`crypto/h/`); `value`/`outperforming`/`total` de v1 = `index`/`beat_btc`/`n`. No sustituye todavía a v1 |
-| `staking` | no está en v2 |
-| `stocks[].market_cap`, `pe_*`, perfil de fundamentales | `s/<SYM>/p.json` (IMPL2): mismos campos de `parse_stock_profile` en `profile` (sin divisa), `valuation`, `price`, `per_share` y `financials` (con su divisa), más estadísticas de Yahoo tal cual; `dividend_yield` no es el de v1: es el de Yahoo tal cual y va en `stats` (en %). v1 sigue publicando lo suyo y no lee `p.json` |
-| `health` | `health.json` |
+| `market_mood.altcoin_season` | `macro.json` → `market_mood.altcoin_season` (el de v1). `crypto/altcoin_season.json` sigue **en sombra** (historial propio) |
+| `staking` | `extras.staking` |
+| `stocks[].market_cap`, `pe_*`, perfil de fundamentales | `extras.fundamentals[s]` (los de v1). `s/<SYM>/p.json` (IMPL2) es aparte: todo el registro, semanal y con otras convenciones |
+| `health` | `health.json`; `profiles` y `fx_stale` de v1, en `extras.health` |
 | `meta.json` (`generated_at`, `data_bytes`) | `manifest.json` (`generated_at`, `total_bytes`) |

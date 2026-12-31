@@ -45,6 +45,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 import crypto_history as ch
+import extras_v2 as ex
 import profile_v2 as pf
 import feed_v2_common as c
 import fetch_market_data as fm
@@ -342,6 +343,8 @@ class Run:
         self.unit_seen = {}            # símbolo -> {registro, yahoo} del desajuste de unidad de este run
         self.crypto_rows = []          # filas crudas de /coins/markets de ESTE run ([] si CoinGecko falló): alimentan el historial cripto (IMPL2)
         self.crypto_history = None     # resumen para health.json (IMPL2); None = no se generó nada
+        self.extras_spec = None        # qué publica extras.json (listas de v1); None = no se genera
+        self.altcoin_v1 = None         # market_mood.altcoin_season de v1 (lo calcula extras, lo publica macro.json)
         self.profiles = Counter()      # IMPL2, bloque 3: recuento de s/<SYM>/p.json de este run (solo para el log)
         self.isolated = {}             # AT-04: símbolo o id de cripto -> {ruta inválida: "restored" | "excluded"}
         self.isolate_off = False       # AT-04: demasiados inválidos a la vez: no se aparta nada y el validador bloquea
@@ -1129,6 +1132,8 @@ class Run:
         if fm.FRED_API_KEY:
             rates, cpi, cpi_meta = fm.reuse_previous_fred(rates, cpi, cpi_meta, prev)
         mood = clean_mood(fm.build_market_mood(prev_feed=prev, include_altcoin=False))
+        if self.altcoin_v1:
+            mood["altcoin_season"] = self.altcoin_v1
         doc = {"schema": c.SCHEMA, "generated_at": self.generated_at, "fx_usd": self.fx_usd(), "rates": rates, "cpi": cpi,
                "cpi_meta": cpi_meta, "market_mood": mood, "calendar": build_calendar(self.today)}
         self.emit("macro.json", doc)
@@ -1375,7 +1380,7 @@ def build_calendar(today):
 
 
 # ------------------------------------------------------------------------------------------------------------------------------
-def generate(registry, out, prev=None, now=None, force_all=False, lists=None, allow_regression=False):
+def generate(registry, out, prev=None, now=None, force_all=False, lists=None, allow_regression=False, extras=None):
     """Genera el sitio v2 en `out`. Devuelve el Run (para los tests y el resumen)."""
     now = now or datetime.now(timezone.utc)
     if os.path.exists(out) and os.listdir(out):
@@ -1383,6 +1388,7 @@ def generate(registry, out, prev=None, now=None, force_all=False, lists=None, al
     os.makedirs(out, exist_ok=True)
     run = Run(registry, out, prev, now, force_all=force_all, lists=lists)
     run.allow_regression = allow_regression
+    run.extras_spec = extras
     t0 = time.monotonic()
     yf0 = fm._YF_REQS
     # fm.YahooHttpCount: peticiones HTTP REALES a Yahoo (FIXES_FETCH_FASE1, AX-10). Desde IMPL1 (P1 = A) también en health.json como run.yahoo_http.
@@ -1392,6 +1398,7 @@ def generate(registry, out, prev=None, now=None, force_all=False, lists=None, al
         run.hold_jumps()
         run.build_crypto()
         run.build_crypto_history()
+        ex.build(run)
         run.build_macro()
         run.build_news()
         run.build_profiles()
@@ -1421,7 +1428,7 @@ def main(argv=None):
     fm._DEADLINE = time.monotonic() + V2_YAHOO_BUDGET_SECONDS
     fm._HARD_DEADLINE = time.monotonic() + V2_HARD_BUDGET_SECONDS
     force = a.force_all or os.environ.get("FEED_V2_FORCE_ALL", "").lower() in ("1", "true", "yes")
-    run = generate(registry, a.out, a.prev if a.prev and os.path.isdir(a.prev) else None, force_all=force, lists=lists,
+    run = generate(registry, a.out, a.prev if a.prev and os.path.isdir(a.prev) else None, force_all=force, lists=lists, extras=ex.v1_spec(),
                    allow_regression=os.environ.get("SANITY_ALLOW_REGRESSION", "").lower() in ("1", "true", "yes", "on"))
     s = run.stats
     print("v2: %d en el registro, %d tocaban, %d actualizados, %d fallidos, %d aplazados, %d con descarga larga; %d peticiones a Yahoo (%d llamadas); "
