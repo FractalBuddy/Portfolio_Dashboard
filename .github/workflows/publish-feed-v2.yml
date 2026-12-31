@@ -272,6 +272,7 @@ jobs:
         env:
           SANITY_ALLOW_REGRESSION: ${{ inputs.allow_regression }}
           EXPECT_PREV: ${{ env.EXPECT_PREV }}
+          EXPECT_FRED: 'true'   # este repo usa FRED: si el secreto desaparece, se avisa (no bloquea)
         run: python3 scripts/sanity_check_v2.py --site site/v2 --registry registry.json --prev prev_site/v2 --alerts-out "$RUNNER_TEMP/alerts.txt"
 
       # Datos degradados que merecen que el dueño se entere (Yahoo limitando, símbolos con otra unidad, presupuesto agotado...). El sitio SÍ se publica

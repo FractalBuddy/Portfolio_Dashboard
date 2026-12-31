@@ -453,7 +453,7 @@ def _valuation_table_warning(d, prev):
 
 
 def check(d, m, prev=None, *, data_bytes, prev_bytes=0, fred_key_set=False, today=None,
-          allow_regression=False, expect_prev=False):
+          allow_regression=False, expect_prev=False, expect_fred=False):
     """Devuelve (errores, avisos): listas de textos de una línea. Sin errores = publicable."""
     errors, warnings = [], []
     today = today or dt.datetime.now(dt.timezone.utc).date()
@@ -505,6 +505,8 @@ def check(d, m, prev=None, *, data_bytes, prev_bytes=0, fred_key_set=False, toda
                     warnings.append("La serie de IPC termina en %s: el modo 'real' del dashboard usa ese último valor para fechas posteriores" % last)
             except ValueError:
                 warnings.append("fecha de IPC ilegible")
+    elif expect_fred and not (_rows(d, "rates") and d.get("cpi")):
+        warnings.append(Alert("feed sin tipos o sin IPC: comprueba que el secreto FRED_API_KEY existe"))
     # Datos reutilizados del feed anterior (FRED caído): se publican, pero se avisa.
     for r in _rows(d, "rates"):
         if r.get("stale"):
@@ -812,6 +814,7 @@ def main(argv=None):
             fred_key_set=os.environ.get("FRED_KEY_SET", "").lower() in truthy,
             allow_regression=os.environ.get("SANITY_ALLOW_REGRESSION", "").lower() in truthy,
             expect_prev=os.environ.get("EXPECT_PREV", "").lower() in truthy,
+            expect_fred=os.environ.get("EXPECT_FRED", "").lower() in truthy,
         )
     except Exception as e:  # noqa: BLE001 - feed con tipos inesperados = no publicable
         print("::error::feed malformado: %s" % _line(type(e).__name__))
