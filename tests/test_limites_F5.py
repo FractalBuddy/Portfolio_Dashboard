@@ -24,7 +24,8 @@ def test_el_registro_real_esta_bajo_el_tope_y_por_encima_del_aviso():
     # REQUISITO CAMBIADO (top 800, tanda 2): 757 filas, ya por encima del aviso del 50 %.
     # REQUISITO CAMBIADO (top 800, tanda 8): 944 filas, ya pasada la parada del 90 % (aceptado por el dueño el 27-12; solo avisa). El tope duro sigue en 1.000.
     # REQUISITO CAMBIADO (líneas europeas, 30-12): 965 filas (21 en `dormant`).
-    assert n == 965 and c.HEADROOM_STOP_FRACTION * c.MAX_REGISTRY_SYMBOLS < n <= c.MAX_REGISTRY_SYMBOLS
+    # REQUISITO CAMBIADO (acciones de v1, 31-12): 970 filas.
+    assert n == 970 and c.HEADROOM_STOP_FRACTION * c.MAX_REGISTRY_SYMBOLS < n <= c.MAX_REGISTRY_SYMBOLS
 
 
 def test_el_aviso_del_50_por_ciento_salta_con_el_tamano_real_del_registro():

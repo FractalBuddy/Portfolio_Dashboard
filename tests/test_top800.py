@@ -3,7 +3,7 @@ import pathlib
 import re
 
 import feed_v2_common as c
-from registro_base import registro_sin_top800, EUROPEAS
+from registro_base import registro_sin_top800, EUROPEAS, SOLO_V1
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LID = "top800-mcap@2026-12-27"
@@ -39,4 +39,4 @@ def test_sin_duplicados_de_simbolo_nombre_ni_puesto():
 
 def test_quitando_las_tandas_queda_el_registro_anterior():
     base = c.load_registry(registro_sin_top800())
-    assert len(base) == 358 and len(c.load_registry(ROOT / "registry.json")) == 358 + len(_nuevas()) + len(EUROPEAS)
+    assert len(base) == 358 and len(c.load_registry(ROOT / "registry.json")) == 358 + len(_nuevas()) + len(EUROPEAS) + len(SOLO_V1)

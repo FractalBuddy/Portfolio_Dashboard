@@ -16,11 +16,14 @@ EUROPEAS = tuple('{"symbol":"%s",' % s for s in (
 # ADR en USD dormidos al activar esas líneas (30-12-2026): las pruebas de tandas anteriores los siguen viendo como estaban.
 ADR = tuple('{"symbol":"%s",' % s for s in "ASML NVO GSK RIO BUD DEO BTI ING UBS RELX NGG RACE E EQNR ERIC NOK LYG BCS NWG ALC".split())
 
+# Acciones de v1 añadidas el 31-12-2026 para conservar su histórico sin el feed v1: tampoco estaban.
+SOLO_V1 = tuple('{"symbol":"%s",' % s for s in ("IPGP", "NOVT", "AMS.SW", "AMP.MC", "NXT.MC"))
+
 
 def registro_sin_top800():
     lineas = (ROOT / "registry.json").read_text(encoding="utf-8").split("\n")
     lineas = [x.replace('"status":"dormant"', '"status":"active"') if x.lstrip().startswith(ADR) else x for x in lineas]
-    texto = "\n".join(x for x in lineas if not (x.lstrip().startswith(EUROPEAS) or (x.startswith('{"symbol"') and MARCA in x))).replace(",\n],", "\n],")
+    texto = "\n".join(x for x in lineas if not (x.lstrip().startswith(EUROPEAS + SOLO_V1) or (x.startswith('{"symbol"') and MARCA in x))).replace(",\n],", "\n],")
     d = pathlib.Path(tempfile.mkdtemp(prefix="registro_base_"))
     atexit.register(shutil.rmtree, d, ignore_errors=True)
     f = d / "registry.json"
