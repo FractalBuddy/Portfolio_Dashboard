@@ -16,6 +16,16 @@ def _nuevas():
     return [r for r in c.load_registry(ROOT / "registry.json") if LID in (r.get("lists") or {})]
 
 
+def _candidatos():
+    return [r for r in c.load_registry(ROOT / "registry.json") if "top1318-mcap@2026-12-31" in (r.get("lists") or {})]
+
+
+def test_candidatos_de_1500_entran_en_dormant():
+    filas = _candidatos()
+    assert len(filas) == 499 and all(r["status"] == "dormant" and r["tier"] == "warm" and r["kind"] == "yahoo" for r in filas)
+    assert len({r["name"].lower() for r in filas}) == len(filas)
+
+
 def test_filas_nuevas_coherentes():
     filas = _nuevas()
     assert len(filas) == 586
@@ -39,4 +49,4 @@ def test_sin_duplicados_de_simbolo_nombre_ni_puesto():
 
 def test_quitando_las_tandas_queda_el_registro_anterior():
     base = c.load_registry(registro_sin_top800())
-    assert len(base) == 358 and len(c.load_registry(ROOT / "registry.json")) == 358 + len(_nuevas()) + len(EUROPEAS) + len(SOLO_V1)
+    assert len(base) == 358 and len(c.load_registry(ROOT / "registry.json")) == 358 + len(_nuevas()) + len(EUROPEAS) + len(SOLO_V1) + len(_candidatos())

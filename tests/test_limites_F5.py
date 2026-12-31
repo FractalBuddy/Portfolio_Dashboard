@@ -27,7 +27,8 @@ def test_el_registro_real_esta_bajo_el_tope_y_por_encima_del_aviso():
     # REQUISITO CAMBIADO (líneas europeas, 30-12): 965 filas (21 en `dormant`).
     # REQUISITO CAMBIADO (acciones de v1, 31-12): 970 filas.
     # REQUISITO CAMBIADO (PREPARAR_1500): con el tope en 1.900, las 970 filas vuelven a estar por debajo del aviso del 80 %.
-    assert n == 970 and n < c.HEADROOM_ALERT_FRACTION * c.MAX_REGISTRY_SYMBOLS
+    # REQUISITO CAMBIADO (PREPARAR_1500): +499 candidatos en `dormant`.
+    assert n == 1469 and n < c.HEADROOM_ALERT_FRACTION * c.MAX_REGISTRY_SYMBOLS
 
 
 def test_el_aviso_del_50_por_ciento_salta_con_el_tamano_real_del_registro():

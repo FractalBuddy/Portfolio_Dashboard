@@ -7,6 +7,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MARCA = '"top800-mcap@'
+MARCA_1500 = '"top1318-mcap@'   # candidatos del 31-12-2026 hacia ~1.500 filas
 # Líneas de origen añadidas el 30-12-2026 (sustituyen a ADR en USD): tampoco estaban en las listas y tramos anteriores.
 EUROPEAS = tuple('{"symbol":"%s",' % s for s in (
     "ASML.AS", "NOVO-B.CO", "GSK.L", "RIO.L", "ABI.BR", "DGE.L", "BATS.L", "INGA.AS", "UBSG.SW", "REL.L", "NG.L",
@@ -23,7 +24,7 @@ SOLO_V1 = tuple('{"symbol":"%s",' % s for s in ("IPGP", "NOVT", "AMS.SW", "AMP.M
 def registro_sin_top800():
     lineas = (ROOT / "registry.json").read_text(encoding="utf-8").split("\n")
     lineas = [x.replace('"status":"dormant"', '"status":"active"') if x.lstrip().startswith(ADR) else x for x in lineas]
-    texto = "\n".join(x for x in lineas if not (x.lstrip().startswith(EUROPEAS + SOLO_V1) or (x.startswith('{"symbol"') and MARCA in x))).replace(",\n],", "\n],")
+    texto = "\n".join(x for x in lineas if not (x.lstrip().startswith(EUROPEAS + SOLO_V1) or (x.startswith('{"symbol"') and (MARCA in x or MARCA_1500 in x)))).replace(",\n],", "\n],")
     d = pathlib.Path(tempfile.mkdtemp(prefix="registro_base_"))
     atexit.register(shutil.rmtree, d, ignore_errors=True)
     f = d / "registry.json"

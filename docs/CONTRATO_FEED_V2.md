@@ -991,7 +991,7 @@ También se avisa si más del 2 % de los símbolos activos publicados lleva dato
 
 ### `health-root.json` + `health/<NNN>.json` (aditivo: la salud por trozos)
 La misma idea que el índice por trozos, con `health_format` = `2`: la raíz lleva **todo `health.json` menos `symbols`** (`run`, `counts`, `problems`, `crypto_history`…) y
-`total` + `shards`; cada trozo, `symbols` = `{símbolo: estado}` de hasta 500 símbolos. `health.json` se sigue publicando igual mientras quepa (300 KB: ~2.500 símbolos).
+`total` + `shards`; cada trozo, `symbols` = `{símbolo: estado}` de hasta 500 símbolos. `health.json` se sigue publicando igual mientras quepa (400 KB: ~3.300 símbolos).
 Un cliente que solo mira `counts` y `problems` puede leer **solo** la raíz (unos pocos KB) y olvidarse de los trozos. El estado cambia en cada run (`last_ok`), así que aquí los
 trozos no ahorran descargas: existen por el tope. El run siguiente lee su estado de `health.json` y, si no está, de los trozos.
 

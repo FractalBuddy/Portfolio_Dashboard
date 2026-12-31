@@ -490,7 +490,7 @@ def classify_path(rel):
 # (10 años + latest + intradía) a ~120 B cada uno (~1,5 KB); 4 KB deja margen sin dejar pasar un trozo desbocado.
 MAX_BYTES = {
     "index": 340_000, "manifest": 3_200_000, "latest": 8_000, "daily": 90_000, "intraday": 60_000,
-    "crypto": 400_000, "extras": 150_000, "macro": 250_000, "news": 120_000, "health": 300_000,
+    "crypto": 400_000, "extras": 150_000, "macro": 250_000, "news": 120_000, "health": 400_000,
     "manifest_root": 600_000, "manifest_shard": 4_000,
     # IMPL2: 400 puntos de ~33 B (~13 KB) por moneda; el trozo del grupo ~125 B por fichero (160 como mucho: ~20 KB); el índice ~150 B.
     "crypto_hist": 24_000, "crypto_hist_shard": 40_000, "altcoin": 2_000,
@@ -504,7 +504,8 @@ MAX_BYTES = {
 # (composición real) a 1.000 símbolos: index 140 KB (78 %), manifest 1,31 MB (77 %), 166 MB (77 %) y 12.444 ficheros (78 %): todo por debajo del aviso del
 # 80 %. health (120 KB, 60 %), manifest_root (95 KB) y manifest_shard no cambian. 215 MB es el 21 % del tamaño máximo de un sitio de Pages (1 GB).
 # PREPARAR_1500: topes propios para 1.900 filas, medidos con el banco (--mix real, cota superior): index 268 KB, health 227 KB, manifest 2,47 MB, 23.578
-# ficheros y 316 MB; todos por debajo del 80 %. A 1.500 filas quedan en el 60-62 %. Límites reales de GitHub Pages: 1 GB publicado y 10 min de despliegue (no hay
+# ficheros y 316 MB; todos por debajo del 80 % (health: 57 %). A 1.500 filas quedan en el 45-62 %.
+# health lleva más holgura porque en el peor caso (todos los símbolos con barras descartadas, ya sin `dropped_why`) mide ~351 KB a 1.900 filas. Límites reales de GitHub Pages: 1 GB publicado y 10 min de despliegue (no hay
 # límite de ficheros). El dashboard no lee ficheros de más de 4 MB (F2_MAX_BYTES).
 MAX_SITE_BYTES = 400_000_000
 MAX_SITE_FILES = 30_000

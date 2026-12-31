@@ -185,7 +185,7 @@ para el largo plazo queda pendiente el disparador externo. Ver `docs/universo/TO
 | `MAX_SITE_BYTES` | 215 MB | **400 MB** | 135 MB | 249 MB (62 %) | 316 MB (79 %) |
 | `MAX_BYTES["manifest"]` | 1,7 MB | **3,2 MB** | 1,24 MB | 1,95 MB (61 %) | 2,47 MB (77 %) |
 | `MAX_BYTES["index"]` | 180 KB | **340 KB** | 136 KB | 211 KB (62 %) | 268 KB (79 %) |
-| `MAX_BYTES["health"]` | 200 KB | **300 KB** | 119 KB | 179 KB (60 %) | 227 KB (76 %) |
+| `MAX_BYTES["health"]` | 200 KB | **400 KB** (peor caso, todos con barras descartadas: 351 KB a 1.900) | 119 KB | 179 KB (45 %) | 227 KB (57 %) |
 
 El banco es `tests/bench_escala_v2.py run --mix real --n 1500 1900` (cota superior: todos los símbolos con 10 años). Con ~1.500 filas lo que manda es el tiempo de
 Yahoo: el run mayor real (30-12, 709 símbolos) fue de 765 peticiones y ~5 min de generación; a ~1.500 filas se estiman ~1.300 peticiones y ~9 min de los 13 de

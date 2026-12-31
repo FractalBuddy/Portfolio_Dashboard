@@ -81,7 +81,7 @@ def big(request, tmp_path_factory):
 def test_topes_fijados():
     # REQUISITO CAMBIADO (PREPARAR_1500, 31-12-2026): topes para 1.900 filas.
     assert c.MAX_REGISTRY_SYMBOLS == 1900 and c.MAX_LIST_SIZE == c.MAX_REGISTRY_SYMBOLS
-    assert c.MAX_BYTES["manifest"] == 3_200_000 and c.MAX_BYTES["index"] == 340_000 and c.MAX_BYTES["health"] == 300_000
+    assert c.MAX_BYTES["manifest"] == 3_200_000 and c.MAX_BYTES["index"] == 340_000 and c.MAX_BYTES["health"] == 400_000
     assert c.MAX_SITE_FILES == 30_000 and c.MAX_SITE_BYTES == 400_000_000
     assert c.MAX_BYTES["manifest_root"] == 600_000 and c.MAX_BYTES["manifest_shard"] == 4_000   # sin cambio
     assert (c.HEADROOM_WARN_FRACTION, c.HEADROOM_ALERT_FRACTION, c.HEADROOM_STOP_FRACTION) == (0.5, 0.8, 0.9)
