@@ -10,8 +10,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 def test_topes_fijados():
     # REQUISITO CAMBIADO (ESCALA_V2, bloque 3, auditorias/FIXES_ESCALA_V2.md): MAX_REGISTRY_SYMBOLS 400 -> 1.000 y MAX_BYTES["manifest"] 600 KB -> 1,7 MB
     # (infraestructura para 1.000 sin añadir símbolos; los topes nuevos se fijan en tests/test_limites_escala_v2.py). manifest_root no cambia.
-    assert c.MAX_REGISTRY_SYMBOLS == 1000
-    assert c.MAX_BYTES["manifest"] == 1_700_000 and c.MAX_BYTES["manifest_root"] == 600_000
+    # REQUISITO CAMBIADO (PREPARAR_1500, 31-12): tope 1.900 y manifest 3,2 MB.
+    assert c.MAX_REGISTRY_SYMBOLS == 1900
+    assert c.MAX_BYTES["manifest"] == 3_200_000 and c.MAX_BYTES["manifest_root"] == 600_000
     assert c.HEADROOM_WARN_FRACTION == 0.5
     assert c.MAX_LISTS == 10 and c.MAX_LIST_SIZE <= c.MAX_REGISTRY_SYMBOLS
 
@@ -25,7 +26,8 @@ def test_el_registro_real_esta_bajo_el_tope_y_por_encima_del_aviso():
     # REQUISITO CAMBIADO (top 800, tanda 8): 944 filas, ya pasada la parada del 90 % (aceptado por el dueño el 27-12; solo avisa). El tope duro sigue en 1.000.
     # REQUISITO CAMBIADO (líneas europeas, 30-12): 965 filas (21 en `dormant`).
     # REQUISITO CAMBIADO (acciones de v1, 31-12): 970 filas.
-    assert n == 970 and c.HEADROOM_STOP_FRACTION * c.MAX_REGISTRY_SYMBOLS < n <= c.MAX_REGISTRY_SYMBOLS
+    # REQUISITO CAMBIADO (PREPARAR_1500): con el tope en 1.900, las 970 filas vuelven a estar por debajo del aviso del 80 %.
+    assert n == 970 and n < c.HEADROOM_ALERT_FRACTION * c.MAX_REGISTRY_SYMBOLS
 
 
 def test_el_aviso_del_50_por_ciento_salta_con_el_tamano_real_del_registro():
@@ -45,8 +47,8 @@ def test_el_aviso_del_50_por_ciento_salta_con_el_tamano_real_del_registro():
     # salta igual que antes desde el 50 % (500 filas) y el del 80 % desde 800 (tests/test_limites_escala_v2.py).
     assert ctx.w and "MAX_REGISTRY_SYMBOLS " in ctx.w[0]     # REQUISITO CAMBIADO (top 800: el registro real ya pasa del 50 %)
     ctx = Ctx()
-    sc._check_headroom({}, 500, ctx)
-    assert ctx.w and "MAX_REGISTRY_SYMBOLS 50 % (500 de 1000)" in ctx.w[0]
+    sc._check_headroom({}, 950, ctx)
+    assert ctx.w and "MAX_REGISTRY_SYMBOLS 50 % (950 de 1900)" in ctx.w[0]
     ctx = Ctx()
-    sc._check_headroom({}, 499, ctx)                                                         # control negativo: por debajo del 50 %, sin aviso
+    sc._check_headroom({}, 949, ctx)                                                         # control negativo: por debajo del 50 %, sin aviso
     assert ctx.w == []

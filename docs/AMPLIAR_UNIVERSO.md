@@ -175,6 +175,23 @@ del registro real) y cambiada en `auditorias/FIXES_ESCALA_V2.md`. El registro si
 en tandas de 80 y revisando los runs reales entre tandas. El aviso «PARADA» del validador es esperado desde la fila 900. Antes de la 5ª tanda (~745 filas) se añade una cuarta franja de lunes a viernes (17:47 UTC);
 para el largo plazo queda pendiente el disparador externo. Ver `docs/universo/TOP800_MCAP_2026-12-27.md`.
 
+**PREPARAR_1500 (31-12-2026): topes para ~1.500 filas, sin activar ninguna.** Todos son topes propios; los límites de GitHub Pages quedan lejos (1 GB publicado,
+10 min de despliegue, 100 GB/mes blando; no documenta tope de ficheros) y el dashboard admite 2.000 símbolos y ficheros de hasta 4 MB.
+
+| Tope propio | Antes | Ahora | Real a 965 filas | Banco a 1.500 | Banco a 1.900 |
+|---|---|---|---|---|---|
+| `MAX_REGISTRY_SYMBOLS` | 1.000 | **1.900** | 965 | 79 % | 100 % |
+| `MAX_SITE_FILES` | 16.000 | **30.000** | 11.898 | 18.632 (62 %) | 23.578 (79 %) |
+| `MAX_SITE_BYTES` | 215 MB | **400 MB** | 135 MB | 249 MB (62 %) | 316 MB (79 %) |
+| `MAX_BYTES["manifest"]` | 1,7 MB | **3,2 MB** | 1,24 MB | 1,95 MB (61 %) | 2,47 MB (77 %) |
+| `MAX_BYTES["index"]` | 180 KB | **340 KB** | 136 KB | 211 KB (62 %) | 268 KB (79 %) |
+| `MAX_BYTES["health"]` | 200 KB | **300 KB** | 119 KB | 179 KB (60 %) | 227 KB (76 %) |
+
+El banco es `tests/bench_escala_v2.py run --mix real --n 1500 1900` (cota superior: todos los símbolos con 10 años). Con ~1.500 filas lo que manda es el tiempo de
+Yahoo: el run mayor real (30-12, 709 símbolos) fue de 765 peticiones y ~5 min de generación; a ~1.500 filas se estiman ~1.300 peticiones y ~9 min de los 13 de
+presupuesto. El **primer run de cada mes** (caché de zona horaria vacía, +1 petición por símbolo) no cabrá: aplaza símbolos al run siguiente (no se pierde nada).
+Candidatos hasta ~1.470 filas: `docs/universo/CANDIDATOS_1500_2026-12-31.md` (en `dormant`).
+
 **`index.json` y `health.json` por trozos** (`auditorias/FIXES_INDEX_HEALTH_TROZOS.md`): ya se publican los trozos, además de los enteros. Para pasar de ~1.300 filas
 faltan tres decisiones: que el cliente lea los trozos (contrato § 3), `MONOLITH_REQUIRED = False` y subir `MAX_REGISTRY_SYMBOLS`, `MAX_SITE_FILES` y `MAX_SITE_BYTES`.
 

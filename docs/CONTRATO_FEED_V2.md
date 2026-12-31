@@ -136,7 +136,7 @@ mismo `index.json` (pueden estar `dormant`, sin datos). El validador del job `pu
 debe ignorarla.
 
 ### `index-root.json` + `index/<NNN>.json` (aditivo: el índice por trozos)
-Los **mismos datos** que `index.json`, partidos para cuando el registro crezca (un `index.json` de ~1.300 símbolos ya no cabe en su tope de 180 KB). `index.json`
+Los **mismos datos** que `index.json`, partidos para cuando el registro crezca (el tope de `index.json` es de 340 KB: unos 2.400 símbolos; 180 KB hasta el 31-12-2026). `index.json`
 se sigue publicando **igual** mientras quepa; un cliente que solo lea ese no tiene que cambiar nada hoy.
 
 * **Raíz**: `index_format` = `2` (un número distinto = forma que no conoces: usa `index.json`), `generated_at` y, si las hay, `lists` (idénticos a los de
@@ -196,7 +196,7 @@ se sigue publicando **igual** mientras quepa; un cliente que solo lea ese no tie
 ```
 <!-- /ejemplo -->
 
-**Qué tiene que hacer el cliente** (antes de que el registro pase de ~1.000 símbolos; hasta entonces es opcional):
+**Qué tiene que hacer el cliente** (es opcional: con los topes actuales `index.json` sigue cabiendo hasta el máximo del registro, 1.900):
 1. Pedir `index-root.json` donde hoy pide `index.json` y comparar `generated_at`. Si da 404 o `index_format` no es `2`, leer `index.json` como siempre.
 2. Pedir **solo** los trozos cuyo `sha256` no sea el que tiene guardado; comprobar `bytes` y `sha256`; unir `symbols` en el orden de `shards` y comprobar que son `total`.
 3. Si un trozo no casa con la raíz (Pages puede servir unos minutos ficheros de dos runs distintos), quedarse con el índice anterior completo y reintentar más tarde;
@@ -991,7 +991,7 @@ También se avisa si más del 2 % de los símbolos activos publicados lleva dato
 
 ### `health-root.json` + `health/<NNN>.json` (aditivo: la salud por trozos)
 La misma idea que el índice por trozos, con `health_format` = `2`: la raíz lleva **todo `health.json` menos `symbols`** (`run`, `counts`, `problems`, `crypto_history`…) y
-`total` + `shards`; cada trozo, `symbols` = `{símbolo: estado}` de hasta 500 símbolos. `health.json` se sigue publicando igual mientras quepa (200 KB: ~1.670 símbolos).
+`total` + `shards`; cada trozo, `symbols` = `{símbolo: estado}` de hasta 500 símbolos. `health.json` se sigue publicando igual mientras quepa (300 KB: ~2.500 símbolos).
 Un cliente que solo mira `counts` y `problems` puede leer **solo** la raíz (unos pocos KB) y olvidarse de los trozos. El estado cambia en cada run (`last_ok`), así que aquí los
 trozos no ahorran descargas: existen por el tope. El run siguiente lee su estado de `health.json` y, si no está, de los trozos.
 
@@ -1094,7 +1094,7 @@ anterior, y el validador comprueba que coincide con el disco. Un cliente que qui
 mismas entradas que antes de MANIFEST_ESCALA (los ficheros listados son los mismos; `total_bytes` mide lo mismo).
 
 **Crece con el universo** (~1,3 KB por símbolo de Yahoo, medido con el sitio sintético; el 89 % son las entradas de los años diarios y la mitad de cada entrada es el
-`sha256`). Su tope es `MAX_BYTES["manifest"]` = 1,7 MB (600 KB hasta ESCALA_V2): con la composición del registro real se llega hacia los **~1.300 símbolos**. Por
+`sha256`). Su tope es `MAX_BYTES["manifest"]` = 3,2 MB (600 KB hasta ESCALA_V2 y 1,7 MB hasta el 31-12-2026): con la composición del registro real se llega hacia los **~2.400 símbolos**. Por
 encima lo rechaza el validador; `site_download.py` (modo `auto`, el del CI) ya no se para: baja el sitio con el formato 2. El validador **avisa** (`::warning::`)
 desde el 50 % de este y de todos los topes, y otra vez desde el 80 % (regla de parada al 90 %: `docs/AMPLIAR_UNIVERSO.md` § 5). Mientras haga falta (el cliente del
 dueño lo lee) se sigue publicando completo; un cliente nuevo debe usar el formato 2. **Un cliente que aplique su propio tope de 600 KB a este fichero tendrá que

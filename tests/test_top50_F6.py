@@ -308,7 +308,7 @@ def test_limites_el_registro_queda_bajo_el_80_por_ciento_de_su_tope():
     # REQUISITO CAMBIADO (ESCALA_V2, bloque 3): tope 400 -> 1.000 (sin añadir filas): las 358 son el 36 %, otra vez por debajo del 80 %.
     n = len(_rows())
     assert n == 358 and n / c.MAX_REGISTRY_SYMBOLS < 0.8
-    assert c.MAX_REGISTRY_SYMBOLS == 1000 and c.HEADROOM_WARN_FRACTION == 0.5              # el aviso al 50 % no cambia
+    assert c.MAX_REGISTRY_SYMBOLS == 1900 and c.HEADROOM_WARN_FRACTION == 0.5              # el aviso al 50 % no cambia
 
 
 def test_limites_las_filas_dormant_y_la_lista_no_anaden_ficheros_y_el_manifest_apenas_cambia(world, tmp_path):

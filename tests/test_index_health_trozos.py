@@ -244,7 +244,9 @@ def big_run(tmp_path, n):
 @pytest.mark.parametrize("n", [1000, 1300, 2000])
 def test_los_trozos_caben_por_debajo_de_la_mitad_de_su_tope(tmp_path, monkeypatch, n):
     monkeypatch.setattr(c, "MONOLITH_REQUIRED", False)
-    monkeypatch.setattr(c, "MAX_REGISTRY_SYMBOLS", 2000)                           # la otra decisión pendiente (tope del registro)
+    monkeypatch.setitem(c.MAX_BYTES, "index", 180_000)                              # topes de ESCALA_V2 (PREPARAR_1500 los subió):
+    monkeypatch.setitem(c.MAX_BYTES, "health", 200_000)                             # aquí se prueba qué pasa cuando el entero no cabe
+    monkeypatch.setattr(c, "MAX_REGISTRY_SYMBOLS", 2000)
     monkeypatch.setitem(sc.SPECS, "index", lambda d, x: None)                      # (los SPEC fijan el tope de 1.000 filas al importar)
     monkeypatch.setitem(sc.SPECS, "health", lambda d, x: None)
     reg, run = big_run(tmp_path, n)
