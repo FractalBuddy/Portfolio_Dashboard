@@ -565,6 +565,38 @@ def is_fx(sym):
     return sym.endswith("=X")
 
 
+# Aperturas, máximos y mínimos rotos (peniques mezclados con libras, ticks sueltos de divisas). Se juzga contra los cierres de la barra y de sus dos vecinas.
+WICK_UP, WICK_DOWN = 1.5, 0.6              # acciones/ETF/materias primas
+FX_WICK_UP, FX_WICK_DOWN = 1.07, 0.93      # divisas, y SOLO con los tres cierres parecidos (FX_NEIGHBOR_SPREAD): en una crisis real las mechas son legítimas
+FX_CLOSE_UP, FX_CLOSE_DOWN = 1.15, 0.85    # cierre de divisa fuera de la banda de sus vecinos Y de su apertura: barra rota
+
+
+def clean_ticks(bars, fx=False):
+    """(barras corregidas, fechas cuyo cierre de divisa está roto y se quitan). El cierre nunca se cambia. Una apertura rota se sustituye por el cierre
+    y un máximo/mínimo roto por el mayor/menor de apertura y cierre (igual que split_bars con un campo no finito). Sin los dos vecinos no se juzga.
+    No usar con índices (`points`): el VIX tiene mechas reales enormes."""
+    out, bad = [], []
+    for i, b in enumerate(bars):
+        if not 0 < i < len(bars) - 1:
+            out.append(b)
+            continue
+        cl, near = b["c"], (bars[i - 1]["c"], bars[i + 1]["c"])
+        if fx and (cl < FX_CLOSE_DOWN * min(b["o"], *near) or cl > FX_CLOSE_UP * max(b["o"], *near)):
+            bad.append(b["d"])
+            continue
+        lo, hi = min(cl, *near), max(cl, *near)
+        if fx and hi > FX_NEIGHBOR_SPREAD * lo:
+            out.append(b)
+            continue
+        top, bottom = (FX_WICK_UP, FX_WICK_DOWN) if fx else (WICK_UP, WICK_DOWN)
+        broken = lambda x: x > top * hi or x < bottom * lo                            # noqa: E731
+        o = cl if broken(b["o"]) else b["o"]
+        h = max(o, cl) if broken(b["h"]) else max(b["h"], o, cl)
+        low = min(o, cl) if broken(b["l"]) else min(b["l"], o, cl)
+        out.append(b if (o, h, low) == (b["o"], b["h"], b["l"]) else dict(b, o=o, h=h, l=low))
+    return out, bad
+
+
 def spike_indices(closes, fx=False):
     """Posiciones de los cierres que son un PICO AISLADO: saltan más de ±50 % respecto a su barra anterior y a la siguiente, que se parecen entre sí
     (la serie vuelve al nivel de antes). Una tendencia o un crash que se mantiene NO es un pico (la barra siguiente ya está en el nuevo nivel); tampoco

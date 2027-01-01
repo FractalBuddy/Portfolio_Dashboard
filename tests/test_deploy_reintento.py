@@ -41,7 +41,8 @@ UNCHANGED = {
     "heartbeat": "0b74bbbf5b6b882d37a87d76d732e1edfec79fa3a4dd5bd472f0a532863903d2",
 }
 # Pasos de publish ANTERIORES al despliegue, idénticos a main (checkout, descarga, validación, alertas, generated_at, .nojekyll, upload).
-PRE_DEPLOY_SHA = "2b21dd84d158b31743ab76dd3e14c67d79e5be9f16267d78451256200502736c"
+# REQUISITO CAMBIADO (fiabilidad de datos): el paso de validación gana EXPECT_FRED (aviso si el feed sale sin tipos ni IPC); sin esa línea la huella es la anterior.
+PRE_DEPLOY_SHA = "cafe63df4857075291aae015d798ece6ec8e5e3b8566999b93593eec0986f07f"
 
 
 def _sha(obj):

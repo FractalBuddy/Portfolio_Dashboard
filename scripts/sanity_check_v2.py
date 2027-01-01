@@ -945,7 +945,7 @@ def check_continuity(site, prev, new_manifest_files, latest_new, ctx, splits=Non
 # ------------------------------------------------------------------------------------------------------------------------------
 # Comprobación completa
 # ------------------------------------------------------------------------------------------------------------------------------
-def check_site(site, registry, prev=None, *, today=None, allow_regression=False, expect_prev=False, lists=None):
+def check_site(site, registry, prev=None, *, today=None, allow_regression=False, expect_prev=False, lists=None, expect_fred=False):
     """Devuelve (errores, avisos): listas de textos de una línea. Sin errores = publicable."""
     ctx = Ctx(registry, today or dt.datetime.now(dt.timezone.utc).date(), allow_regression, lists)
     ctx.site = site
@@ -1027,7 +1027,7 @@ def check_site(site, registry, prev=None, *, today=None, allow_regression=False,
         ctx.warn("%d de %d símbolos con precio antiguo (stale): %s" % (len(stale), len(pub), ", ".join(sorted(stale)[:8])))
     _health_alerts(docs.get("health"), ctx, latest_new)
     _crypto_alerts(docs.get("crypto"), "crypto/latest.json" in files, ctx)
-    _macro_alerts(docs.get("macro"), ctx)
+    _macro_alerts(docs.get("macro"), ctx, expect_fred=expect_fred)
 
     # REQUISITO CAMBIADO (ESCALA_V2, bloque 3): un sitio anterior bajado solo en formato 2 (sin manifest.json) también sirve para la continuidad.
     prev_ok = bool(prev) and (os.path.isfile(os.path.join(prev, "manifest.json")) or _prev_manifest(prev) is not None)
@@ -1233,10 +1233,12 @@ def _crypto_alerts(doc, present, ctx):
                  alert=_older_than(doc.get("stale_since"), CRYPTO_STALE_ALERT_DAYS, ctx))
 
 
-def _macro_alerts(doc, ctx):
+def _macro_alerts(doc, ctx, expect_fred=False):
     """Tipos e IPC persistentemente sin refrescar (clave de FRED caducada, serie retirada). Un dato mensual publicado con su retraso normal no es `stale`."""
     if not isinstance(doc, dict):
         return
+    if expect_fred and not (doc.get("rates") and doc.get("cpi")):
+        ctx.warn("macro sin tipos o sin IPC: comprueba que el secreto FRED_API_KEY existe y es válido", alert=True)
     old = [str(r.get("series")) for r in doc.get("rates") or [] if isinstance(r, dict) and r.get("stale") and _older_than(r.get("stale_since"), MACRO_STALE_ALERT_DAYS, ctx)]
     meta = doc.get("cpi_meta") if isinstance(doc.get("cpi_meta"), dict) else {}
     if meta.get("stale"):
@@ -1431,7 +1433,8 @@ def main(argv=None):
         errors, warnings = check_site(
             a.site, registry, a.prev, today=dt.date.fromisoformat(a.today) if a.today else None,
             allow_regression=os.environ.get("SANITY_ALLOW_REGRESSION", "").lower() in truthy,
-            expect_prev=os.environ.get("EXPECT_PREV", "").lower() in truthy, lists=lists)
+            expect_prev=os.environ.get("EXPECT_PREV", "").lower() in truthy, lists=lists,
+            expect_fred=os.environ.get("EXPECT_FRED", "").lower() in truthy)
     except Exception as e:                                                       # noqa: BLE001 - sitio con tipos inesperados = no publicable
         print("::error::sitio malformado: %s" % _line(type(e).__name__))
         return 1

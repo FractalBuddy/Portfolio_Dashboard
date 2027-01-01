@@ -59,6 +59,8 @@ STALE_BAR_DAYS = fm.STALE_BAR_DAYS # última barra más vieja que esto = el prec
 STALE_CARRY_MAX_DAYS = fm.STALE_CARRY_MAX_DAYS
 REBASE_TOLERANCE = 0.02            # el pasado guardado difiere >2 % (mediana) del que da Yahoo ahora: split/ajuste => se baja entero otra vez
 MIN_OVERLAP = 3                    # fechas comunes mínimas para juzgar el rebase
+WITHDRAWN_DAYS = 20                # solo se revisan las barras guardadas de estos últimos días (lo que cubre la descarga de 1 mes)
+MAX_WITHDRAWN = 2                  # más días retirados que estos = descarga rara: no se borra nada
 GLOBAL_OUTAGE_RATIO = 0.5          # si falla más de la mitad de lo intentado (con ≥10 intentos) es Yahoo, no los símbolos: nadie se penaliza
 MAX_DROPPED_BARS = 3               # barras descartadas (precio no finito o <= 0) que se toleran por símbolo en todo su histórico...
 MAX_DROPPED_FRACTION = 0.01        # ...y como fracción de sus barras: por encima, los datos del símbolo se consideran sospechosos y NO se publica
@@ -264,6 +266,18 @@ def rebase_ratio(old, new):
     return statistics.median(ratios) if len(ratios) >= MIN_OVERLAP else None
 
 
+def withdrawn_days(old, new, df, today):
+    """Fechas guardadas que Yahoo dio y ya no trae de ninguna forma (p. ej. una barra inventada en un festivo). Solo dentro de la descarga (con barras
+    antes y después) y recientes. Un día que viene como fila sin precio (attrs["null_days"]) sigue siendo una sesión: se conserva. Sin esa lista no se juzga."""
+    blank = df.attrs.get("null_days")
+    if blank is None or not new:
+        return set()
+    seen = set(blank) | {i.strftime("%Y-%m-%d") for i in df.index}
+    since = (today - timedelta(days=WITHDRAWN_DAYS)).isoformat()
+    gone = {b["d"] for b in old if max(new[0]["d"], since) < b["d"] < new[-1]["d"] and b["d"] not in seen}
+    return gone if len(gone) <= MAX_WITHDRAWN else set()
+
+
 def year_doc(sym, entry, year, bars):
     return {"schema": c.SCHEMA, "s": sym, "y": year, "currency": entry["currency"], "unit": entry["unit"],
             "d": [b["d"] for b in bars], "o": [b["o"] for b in bars], "h": [b["h"] for b in bars],
@@ -430,7 +444,7 @@ class Run:
     # -- Yahoo ---------------------------------------------------------------------------------------------------------------
     def yf(self, sym, period):
         self.yahoo_calls += 1
-        return fm.yf_history(sym, period=period, interval="1d", auto_adjust=False)
+        return fm.yf_history(sym, period=period, interval="1d", auto_adjust=False, keepna=True)
 
     def yahoo_dead(self):
         """¿Hay que dejar de pedir a Yahoo en este run? (429 sostenido, presupuesto de tiempo)"""
@@ -536,6 +550,10 @@ class Run:
                 df, new, dropped, recent, rewrite_all = df2, new2, dropped2, [], True
                 self.problems["rebased"].append(sym)
         self.splits_seen[sym] = sp.from_history(df)
+        gone = withdrawn_days(recent, new, df, self.today)
+        if gone:
+            log("  ~ %s: Yahoo ya no trae %s: se quita" % (sym, ", ".join(sorted(gone))))
+            recent = [b for b in recent if b["d"] not in gone]
         merged = merge_bars(recent, new)
         # AU-06: picos aislados (un tick roto que vuelve al nivel anterior) y huecos de más de un año dentro de la serie. Un pico se descarta como una barra
         # con cierre <= 0 (se anota con motivo `spike` y cuenta para el tope de abajo); así no llega nunca a un año cerrado, que luego no se reescribe.
@@ -544,6 +562,9 @@ class Run:
             for i in spikes:
                 dropped[merged[i]["d"]] = "spike"
             merged = [b for i, b in enumerate(merged) if i not in set(spikes)]
+        if entry["unit"] != "points":
+            merged, broken = c.clean_ticks(merged, fx=c.is_fx(sym))
+            dropped.update({d: "spike" for d in broken})
         if len(merged) < 2:
             return "fail", "empty"
         gap = max((parse_day(b["d"]) - parse_day(a["d"])).days for a, b in zip(merged, merged[1:]))
@@ -579,10 +600,10 @@ class Run:
         for y in by_year:
             if rewrite_all or y >= self.today.year or (y == self.today.year - 1 and grace) or (y in new_years and y not in years):
                 rewrite.add(y)
-        # Años cerrados ya publicados con un pico de divisa: solo se corrigen en un run con allow_regression (si no, la continuidad no publicaría nada).
-        scrubbed = self.scrub_closed_years(sym, years, merged) if self.allow_regression and c.is_fx(sym) and not rewrite_all else {}
+        # Años cerrados ya publicados con un tick roto: solo se corrigen en un run con allow_regression (si no, la continuidad no publicaría nada).
+        scrubbed = self.scrub_closed_years(sym, years, merged) if self.allow_regression and entry["unit"] != "points" and not rewrite_all else {}
         for y, bars in scrubbed.items():
-            log("  ~ %s: año %d corregido (picos de divisa)" % (sym, y))
+            log("  ~ %s: año %d corregido (ticks rotos)" % (sym, y))
             self.emit(c.year_path(sym, y), year_doc(sym, entry, y, bars))
         for y in sorted(by_year):
             if y in scrubbed:
@@ -603,12 +624,20 @@ class Run:
         return "ok", ""
 
     def scrub_closed_years(self, sym, years, merged):
-        """{año cerrado: barras sin picos de divisa}, solo de los años publicados que cambian. Se juzga con la serie entera (vecinos de otro año)."""
+        """{año cerrado: barras sin ticks rotos}, solo de los años publicados que cambian. Se juzga con la serie entera (vecinos de otro año)."""
         old = {y: bars_from_year_doc(self.read_prev(c.year_path(sym, y)) or {}) for y in years
                if self.today.year - c.HISTORY_YEARS + 1 <= y < self.today.year and not (y == self.today.year - 1 and self.today.month <= 2)}
         full = merge_bars([b for bars in old.values() for b in bars], merged)
-        bad = {full[i]["d"] for i in c.spike_indices([b["c"] for b in full], fx=True)}
-        return {y: [b for b in bars if b["d"] not in bad] for y, bars in old.items() if any(b["d"] in bad for b in bars)}
+        spikes = {full[i]["d"] for i in c.spike_indices([b["c"] for b in full], fx=True)} if c.is_fx(sym) else set()
+        kept, broken = c.clean_ticks([b for b in full if b["d"] not in spikes], fx=c.is_fx(sym))
+        gone, fixed = spikes | set(broken), {b["d"]: b for b in kept}
+        out = {}
+        for y, bars in old.items():
+            new = [dict(b, **{k: fixed[b["d"]][k] for k in "ohl"}) if b["d"] in fixed and fixed[b["d"]]["c"] == b["c"] else b
+                   for b in bars if b["d"] not in gone]
+            if new != bars:
+                out[y] = new
+        return out
 
     def make_latest(self, entry, bars):
         last, prev = bars[-1], bars[-2]

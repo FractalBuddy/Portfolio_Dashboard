@@ -45,8 +45,8 @@ def fetch_json(url, headers=None):
         try:
             with urllib.request.urlopen(req, timeout=30) as res:
                 return json.loads(res.read(MAX_BYTES))
-        except (OSError, ValueError):                       # red, HTTP o respuesta cortada
-            if attempt == FETCH_TRIES:
+        except (OSError, ValueError) as exc:                # red, HTTP o respuesta cortada
+            if attempt == FETCH_TRIES or getattr(exc, "code", None) == 404:      # un 404 no cambia al reintentar
                 raise
             time.sleep(FETCH_WAIT)
 
