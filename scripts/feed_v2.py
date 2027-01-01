@@ -550,7 +550,8 @@ class Run:
                 df, new, dropped, recent, rewrite_all = df2, new2, dropped2, [], True
                 self.problems["rebased"].append(sym)
         self.splits_seen[sym] = sp.from_history(df)
-        gone = withdrawn_days(recent, new, df, self.today)
+        # En índices no se quita nada: Yahoo omite a veces sesiones reales (^STOXX y ^STOXX50E, 2026-12-24) y el día se perdería.
+        gone = withdrawn_days(recent, new, df, self.today) if entry["unit"] != "points" else set()
         if gone:
             log("  ~ %s: Yahoo ya no trae %s: se quita" % (sym, ", ".join(sorted(gone))))
             recent = [b for b in recent if b["d"] not in gone]

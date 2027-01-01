@@ -34,6 +34,7 @@ INDEX_SERIES = {"^GSPC": ("SP500", 0.005), "^DJI": ("DJIA", 0.005), "^IXIC": ("N
                 "^N225": ("NIKKEI225", 0.005), "^VIX": ("VIXCLS", 0.02)}
 MAX_BYTES = 2_000_000
 STOCK_TOLERANCE = 0.01
+OTC_TOLERANCE = 0.03             # ADR extrabursátil (cinco letras acabadas en Y o F): poco volumen, cada fuente cierra con un último precio distinto
 FINNHUB_PAUSE = 1.1              # plan gratuito: 60 peticiones por minuto
 FINNHUB_MAX_ERRORS = 10          # tantos fallos seguidos = fuente caída o clave mala: se deja de insistir
 NEW_YORK = ZoneInfo("America/New_York")
@@ -168,7 +169,7 @@ def run(base, today, fred_key, fetch=fetch_json, log=print, finnhub_key="", paus
             continue
         finally:
             pause(FINNHUB_PAUSE)
-        n, problems, single = compare(feed, ref, STOCK_TOLERANCE, hide=True)
+        n, problems, single = compare(feed, ref, OTC_TOLERANCE if len(sym) == 5 and sym[-1] in "YF" else STOCK_TOLERANCE, hide=True)
         if not n:
             unmatched.append(sym)
         n_stocks += bool(n)

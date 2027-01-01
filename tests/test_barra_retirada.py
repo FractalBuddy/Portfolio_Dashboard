@@ -71,3 +71,14 @@ def test_yf_history_anota_las_filas_sin_precio(monkeypatch):
     monkeypatch.setattr(fm, "_yf_pace", lambda: None)
     df = fm.yf_history("SWDA.L", period="1mo", keepna=True)
     assert seen["keepna"] is True and len(df) == 2 and df.attrs["null_days"] == ["2026-12-18"]
+
+
+def test_un_indice_no_pierde_dias(tmp_path, world):
+    # Yahoo dejó de traer el 24-12-2026 de ^STOXX y ^STOXX50E, que sí fue sesión (media jornada): en índices no se quita nada.
+    reg = [mk("^STOXX", "points", "EUR")]
+    world.decl["^STOXX"] = reg[0]
+    first, _ = gen(tmp_path, "a", registry=reg)
+    assert DAY in jl(first, "s/^STOXX/d/2026.json")["d"]
+    world.mutate["^STOXX"] = without(DAY)
+    second, _ = gen(tmp_path, "b", prev=first, registry=reg, force_all=True)
+    assert DAY in jl(second, "s/^STOXX/d/2026.json")["d"]
