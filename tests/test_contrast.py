@@ -140,3 +140,8 @@ def test_un_solo_cierre_desviado_o_sin_dato_no_falla():
 def test_sin_clave_de_finnhub_solo_avisa():
     rc, out, seen = stocks({}, key="")
     assert rc == 0 and "sin FINNHUB_API_KEY" in out and not seen
+
+
+def test_un_adr_extrabursatil_tiene_mas_margen():
+    quote = {"c": 102.2, "pc": 102.2, "t": T23}
+    assert stocks(quote, sym="TCEHY")[0] == 0 and stocks(quote, sym="AAPL")[0] == 1
